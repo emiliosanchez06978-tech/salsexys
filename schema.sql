@@ -1,0 +1,49 @@
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE IF NOT EXISTS profiles (
+    id INTEGER PRIMARY KEY,
+    first_name TEXT NOT NULL,
+    first_key TEXT NOT NULL,
+    surname TEXT NOT NULL DEFAULT '',
+    surname_key TEXT NOT NULL DEFAULT '',
+    UNIQUE (first_key, surname_key)
+);
+
+CREATE TABLE IF NOT EXISTS entries (
+    id INTEGER PRIMARY KEY,
+    display_name TEXT NOT NULL,
+    name_key TEXT UNIQUE NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS ratings (
+    profile_id INTEGER NOT NULL REFERENCES profiles(id),
+    month TEXT NOT NULL,
+    entry_id INTEGER NOT NULL REFERENCES entries(id),
+    score INTEGER NOT NULL CHECK (score IN (0,1,2,3,4,5,6,7,8,9,10,20)),
+    PRIMARY KEY (profile_id, month, entry_id)
+);
+
+CREATE TABLE IF NOT EXISTS photos (
+    profile_id INTEGER NOT NULL,
+    month TEXT NOT NULL,
+    entry_id INTEGER NOT NULL,
+    image BLOB NOT NULL,
+    PRIMARY KEY (profile_id, month, entry_id),
+    FOREIGN KEY (profile_id, month, entry_id) REFERENCES ratings ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    token TEXT PRIMARY KEY,
+    profile_id INTEGER NOT NULL REFERENCES profiles
+);
+CREATE TABLE IF NOT EXISTS ballots (
+    id INTEGER PRIMARY KEY,
+    entry_id INTEGER NOT NULL REFERENCES entries,
+    status TEXT NOT NULL DEFAULT 'Abierta'
+);
+CREATE UNIQUE INDEX IF NOT EXISTS single_open ON ballots(status) WHERE status='Abierta';
+CREATE TABLE IF NOT EXISTS voters (
+    ballot_id INTEGER NOT NULL REFERENCES ballots,
+    profile_id INTEGER NOT NULL REFERENCES profiles,
+    choice INTEGER CHECK(choice IN (0,1)),
+    PRIMARY KEY(ballot_id,profile_id)
+);
