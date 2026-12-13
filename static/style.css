@@ -28,6 +28,11 @@ li { margin: .45rem 0; overflow-wrap: anywhere; }
 .tier ul { list-style: none; padding: 0; }
 .tier li { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
 .tier img { width: 64px; height: 64px; object-fit: cover; border-radius: .5rem; }
+.memory-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: 1rem; }
+.memory-card { margin: 0; overflow: hidden; border: 1px solid #dcc9b4; border-radius: .75rem; }
+.memory-card img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; }
+.memory-card figcaption { padding: .75rem; overflow-wrap: anywhere; }
+.memory-card figcaption p { margin: 0 0 .4rem; }
 .subtle, .tab { background: #f1dfca; color: #451e18; }
 .tab[aria-pressed="true"] { background: #6e211d; color: white; }
 summary { padding: .65rem 0; cursor: pointer; font-weight: 600; }

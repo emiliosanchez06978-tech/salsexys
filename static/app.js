@@ -2,7 +2,7 @@
 const view = document.querySelector("#view");
 const tabs = document.querySelector("#tabs");
 const message = document.querySelector("#message");
-const pages = { mine: "Mi lista", group: "Promedio Grupal", people: "Perfiles", buldak: "Buldak" };
+const pages = { mine: "Mi lista", hall: "Hall of Fame", group: "Promedio Grupal", people: "Perfiles", memories: "Fotos memorables", buldak: "Buldak" };
 let state, page = "mine", person = null, first = "";
 const esc = value => String(value).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const full = p => esc([p.first_name,p.surname].filter(Boolean).join(" "));
@@ -36,7 +36,7 @@ function table(id, editable) {
     const list = state.ratings.filter(r => r.profile_id === id && r.score === score);
     return `<div class="tier"><h3><b>${score}</b> ${esc(label)}</h3>${list.length ? "<ul>"+list.map(r =>
       `${r.has_photo ? `<li><img loading="lazy" alt="Foto de ${esc(r.display_name)}" src="/photo/${id}/${r.entry_id}">` : "<li>"}
-      <span>${esc(r.display_name)}</span> ${socialLink(r)} ${editable ? `<button class="subtle" data-remove="${r.entry_id}" aria-label="Quitar a ${esc(r.display_name)}">Quitar</button>` : ""}</li>`).join("")+"</ul>" : "<small>Sin nombres</small>"}</div>`;
+      <span>${esc(r.display_name)}</span> ${socialLink(r)} ${editable ? `<button type="button" class="subtle" data-edit-rating="${esc(r.display_name)}" data-score="${score}">Cambiar salsa</button> <button type="button" class="subtle" data-remove="${r.entry_id}" aria-label="Quitar a ${esc(r.display_name)}">Quitar</button>` : ""}</li>`).join("")+"</ul>" : "<small>Sin nombres</small>"}</div>`;
   };
   const unclassified = state.ratings.filter(r => r.profile_id === id && r.score == null);
   return (unclassified.length ? `<div class="tier"><h3>Sin clasificar</h3><ul>${unclassified.map(r =>
@@ -57,6 +57,27 @@ function personal() {
   <small>La clasificación se acumula en tu lista. Si repites un nombre, se actualiza.</small>
   <button>Guardar clasificación</button></form></details>${table(state.uid,true)}`;
 }
+function memories() {
+  const photos = state.memories.map(memory => `<figure class="memory-card">
+    <img loading="lazy" src="/memory/${memory.id}" alt="${esc(memory.caption || "Foto memorable")}">
+    <figcaption>${memory.caption ? `<p>${esc(memory.caption)}</p>` : ""}<small>Compartida por ${full(memory)}</small></figcaption>
+  </figure>`).join("");
+  return `<h1>Fotos memorables</h1><p>Una galería compartida para todos.</p>
+  <form id="memory">
+    <label for="memory-photo">Elige una foto</label><input id="memory-photo" type="file" accept="image/jpeg,image/webp,image/png" required>
+    <label for="memory-caption">Descripción (opcional)</label><textarea id="memory-caption" maxlength="200" rows="3"></textarea>
+    <button>Compartir foto</button>
+  </form>
+  ${photos ? `<div class="memory-grid">${photos}</div>` : "<p>Todavía no hay fotos memorables.</p>"}`;
+}
+function hallOfFame() {
+  const top = state.ratings.filter(r => r.profile_id === state.uid && r.score !== null).slice(0, 5);
+  return `<h1>Hall of Fame</h1><p>Las cinco personas mejor clasificadas en tu perfil.</p>
+  ${top.length ? `<ol>${top.map(r => {
+    const sauce = state.scores.find(([score]) => score === r.score);
+    return `<li><strong>${esc(r.display_name)}</strong> · ${r.score} puntos · ${esc(sauce[1])} ${socialLink(r)}</li>`;
+  }).join("")}</ol>` : "<p>Aún no tienes personas clasificadas para el Hall of Fame.</p>"}`;
+}
 function voting() {
   const holder = state.ballots.find(b => b.status === "Aprobada");
   const open = state.ballots.find(b => b.status === "Abierta");
@@ -74,8 +95,10 @@ function render() {
   tabs.innerHTML = Object.entries(pages).map(([k,l])=>`<button class="tab" data-page="${k}" aria-pressed="${k===page}">${l}</button>`).join("") + '<button class="subtle" data-logout>Salir</button>';
   let content;
   if (page==="mine") content=personal();
+  if (page==="hall") content=hallOfFame();
   if (page==="group") content=`<h1>Promedio del grupo</h1><p>Promedio de las clasificaciones acumuladas, sin reiniciarse por mes.</p>`+
     (state.ranking.length ? '<ol>'+state.ranking.map(r=>`<li><strong>${esc(r.display_name)}</strong> ${socialLink(r)} · ${r.mean.toLocaleString("es-MX",{maximumFractionDigits:2})} puntos · ${r.votes} calif.</li>`).join("")+'</ol>' : "Todavía no hay clasificaciones.");
+  if (page==="memories") content=memories();
   if (page==="people") {
     const member=state.profiles.find(p=>p.id===person) || me;
     content=`<h1>Perfiles</h1><label for="profile">Ver la lista de</label><select id="profile">${state.profiles.map(p=>`<option value="${p.id}" ${p.id===member.id?"selected":""}>${full(p)}</option>`).join("")}</select><h2>${full(member)}</h2>${table(member.id,false)}`;
@@ -117,16 +140,28 @@ view.addEventListener("submit", e=>{
       const file=f.querySelector("#photo").files[0];
       await api({op:"rate",name:f.querySelector("#name").value,score:Number(f.querySelector("#score").value),social_url:f.querySelector("#social-url").value,photo:file ? await fileData(file) : null});
       message.textContent="Clasificación guardada.";
+    } else if(f.id==="memory") {
+      const file=f.querySelector("#memory-photo").files[0];
+      await api({op:"memory_add",photo:await fileData(file),caption:f.querySelector("#memory-caption").value});
+      message.textContent="Foto memorable compartida.";
     } else if(f.id==="nominate") await api({op:"nominate",name:f.querySelector("#name").value});
     await refresh();
   });
 });
 document.addEventListener("click", e=>{
-  const b=e.target.closest("button[data-page],button[data-login],button[data-new],button[data-logout],button[data-remove],button[data-vote],button[data-refresh]");
+  const b=e.target.closest("button[data-page],button[data-login],button[data-new],button[data-logout],button[data-remove],button[data-vote],button[data-refresh],button[data-edit-rating]");
   if(!b) return;
   run(async()=>{
     const d=b.dataset;
     if("new" in d) {view.innerHTML=`<section><h1>Crear perfil de ${esc(first)}</h1><form id="register">${inputName("surname","Tu apellido")}<button>Crear perfil</button></form></section>`;return;}
+    if("editRating" in d) {
+      const form=view.querySelector("#rate");
+      form.querySelector("#name").value=d.editRating;
+      form.querySelector("#score").value=d.score;
+      form.scrollIntoView({behavior:"smooth",block:"center"});
+      form.querySelector("#score").focus();
+      return;
+    }
     if(d.page) page=d.page;
     if(d.login) await api({op:"login",first,id:Number(d.login)});
     if("logout" in d) {await api({op:"logout"}); page="mine";person=null;}

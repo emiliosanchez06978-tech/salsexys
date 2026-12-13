@@ -50,3 +50,10 @@ CREATE TABLE IF NOT EXISTS voters (
     choice INTEGER CHECK(choice IN (0,1)),
     PRIMARY KEY(ballot_id,profile_id)
 );
+CREATE TABLE IF NOT EXISTS memorable_photos (
+    id INTEGER PRIMARY KEY,
+    profile_id INTEGER NOT NULL REFERENCES profiles(id),
+    caption TEXT NOT NULL DEFAULT '',
+    image BLOB NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);

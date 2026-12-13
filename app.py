@@ -87,6 +87,15 @@ def name(value):
     return value
 
 
+def caption(value):
+    if not isinstance(value, str):
+        raise ValueError("Escribe una descripción válida.")
+    value = " ".join(unicodedata.normalize("NFC", value).split())
+    if len(value) > 200:
+        raise ValueError("La descripción puede tener hasta 200 caracteres.")
+    return value
+
+
 def social_url(value):
     if not isinstance(value, str):
         raise ValueError("Agrega un enlace válido de Instagram o TikTok.")
@@ -208,6 +217,11 @@ def action(db, p, uid, key):
                       SET first_name=?,first_key=?,surname=?,surname_key=?
                       WHERE id=?""",
                    (first, first.casefold(), surname, surname.casefold(), uid))
+    elif op == "memory_add":
+        image = photo(p.get("photo"))
+        description = caption(p.get("caption", ""))
+        db.execute("""INSERT INTO memorable_photos(profile_id,caption,image)
+                      VALUES (?,?,?)""", (uid, description, image))
     elif op == "nominate":
         if db.execute("SELECT 1 FROM ballots WHERE status='Abierta'").fetchone():
             raise ValueError("Ya hay una nominación abierta. Actualiza la página.")
@@ -243,13 +257,17 @@ def action(db, p, uid, key):
                               FROM profile_ratings r JOIN entries e ON e.id=r.entry_id
                               WHERE r.score IS NOT NULL
                               GROUP BY e.id ORDER BY mean DESC,e.name_key""")
+        memories = rows(db, """SELECT m.id,m.caption,p.first_name,p.surname
+                               FROM memorable_photos m JOIN profiles p ON p.id=m.profile_id
+                               ORDER BY m.id DESC""")
         ballots = rows(db, """SELECT b.id,e.display_name,b.status,count(*) AS total,
                               sum(v.choice=1) AS yes,sum(v.choice=0) AS no,
                               max(CASE WHEN v.profile_id=? THEN coalesce(v.choice,-1) END) AS mine
                               FROM ballots b JOIN entries e ON e.id=b.entry_id
                               JOIN voters v ON v.ballot_id=b.id GROUP BY b.id ORDER BY b.id DESC""", (uid,))
         return dict(uid=uid, profiles=profiles, scores=list(SCORES.items()),
-                    ratings=ratings, ranking=ranking, ballots=ballots), None
+                    ratings=ratings, ranking=ranking, ballots=ballots,
+                    memories=memories), None
     else:
         raise ValueError("Acción desconocida.")
     return {"ok": True}, None
@@ -287,6 +305,11 @@ def app(env, start):
                 elif user and (m := re.fullmatch(r"/photo/(\d+)/(\d+)", path)):
                     item = db.execute("""SELECT image FROM profile_photos
                                          WHERE profile_id=? AND entry_id=?""", m.groups()).fetchone()
+                    if not item:
+                        raise FileNotFoundError
+                    mime, body = "image/jpeg", item[0]
+                elif user and (m := re.fullmatch(r"/memory/(\d+)", path)):
+                    item = db.execute("SELECT image FROM memorable_photos WHERE id=?", m.groups()).fetchone()
                     if not item:
                         raise FileNotFoundError
                     mime, body = "image/jpeg", item[0]
