@@ -31,12 +31,11 @@ CREATE TABLE IF NOT EXISTS profile_ratings (
     PRIMARY KEY (profile_id, entry_id)
 );
 
-CREATE TABLE IF NOT EXISTS profile_reviews (
+CREATE TABLE IF NOT EXISTS entry_reviews (
     reviewer_id INTEGER NOT NULL REFERENCES profiles(id),
-    subject_id INTEGER NOT NULL REFERENCES profiles(id),
+    entry_id INTEGER NOT NULL REFERENCES entries(id),
     score INTEGER NOT NULL CHECK (score IN (0,1,2,3,4,5,6,7,8,9,10,20)),
-    PRIMARY KEY (reviewer_id, subject_id),
-    CHECK (reviewer_id <> subject_id)
+    PRIMARY KEY (reviewer_id, entry_id)
 );
 
 CREATE TABLE IF NOT EXISTS profile_photos (

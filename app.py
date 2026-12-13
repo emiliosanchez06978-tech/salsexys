@@ -296,21 +296,19 @@ def action(db, p, uid, key):
         if p.get("photo"):
             db.execute("INSERT OR REPLACE INTO profile_photos VALUES (?,?,?)",
                        (uid, eid, photo(p["photo"])))
-    elif op == "profile_review":
-        subject_id = p.get("profile_id")
+    elif op == "entry_review":
+        entry_id = p.get("entry_id")
         score = p.get("score")
-        if type(subject_id) is not int or subject_id <= 0:
-            raise ValueError("Elige un perfil válido.")
-        if subject_id == uid:
-            raise ValueError("No puedes calificar tu propio perfil.")
-        if not db.execute("SELECT 1 FROM profiles WHERE id=?", (subject_id,)).fetchone():
-            raise ValueError("No se encontró ese perfil.")
+        if type(entry_id) is not int or entry_id <= 0:
+            raise ValueError("Elige una persona válida.")
+        if not db.execute("SELECT 1 FROM entries WHERE id=?", (entry_id,)).fetchone():
+            raise ValueError("No se encontró esa persona clasificada.")
         if type(score) is not int or score not in SCORES:
             raise ValueError("Elige una salsa.")
-        db.execute("""INSERT INTO profile_reviews(reviewer_id,subject_id,score)
+        db.execute("""INSERT INTO entry_reviews(reviewer_id,entry_id,score)
                       VALUES (?,?,?)
-                      ON CONFLICT(reviewer_id,subject_id) DO UPDATE SET score=excluded.score""",
-                   (uid, subject_id, score))
+                      ON CONFLICT(reviewer_id,entry_id) DO UPDATE SET score=excluded.score""",
+                   (uid, entry_id, score))
     elif op == "remove":
         target_profile = p.get("profile_id", uid)
         if type(target_profile) is not int or (target_profile != uid and not is_admin):
@@ -364,8 +362,7 @@ def action(db, p, uid, key):
         db.execute("DELETE FROM sessions WHERE profile_id=?", (profile_id,))
         db.execute("DELETE FROM voters WHERE profile_id=?", (profile_id,))
         db.execute("DELETE FROM profile_ratings WHERE profile_id=?", (profile_id,))
-        db.execute("DELETE FROM profile_reviews WHERE reviewer_id=? OR subject_id=?",
-                   (profile_id, profile_id))
+        db.execute("DELETE FROM entry_reviews WHERE reviewer_id=?", (profile_id,))
         db.execute("DELETE FROM memorable_photos WHERE profile_id=?", (profile_id,))
         db.execute("DELETE FROM profiles WHERE id=?", (profile_id,))
         db.execute("""DELETE FROM ballots
@@ -415,10 +412,10 @@ def action(db, p, uid, key):
         memories = rows(db, """SELECT m.id,m.profile_id,m.caption,p.first_name,p.surname
                                FROM memorable_photos m JOIN profiles p ON p.id=m.profile_id
                                ORDER BY m.id DESC""")
-        profile_reviews = rows(db, """SELECT r.reviewer_id,r.subject_id,r.score,
+        entry_reviews = rows(db, """SELECT r.reviewer_id,r.entry_id,r.score,
                                       p.first_name AS reviewer_first_name,
                                       p.surname AS reviewer_surname
-                                      FROM profile_reviews r
+                                      FROM entry_reviews r
                                       JOIN profiles p ON p.id=r.reviewer_id
                                       ORDER BY p.first_key,p.surname_key""")
         ballots = rows(db, """SELECT b.id,e.display_name,b.status,count(v.profile_id) AS total,
@@ -427,7 +424,7 @@ def action(db, p, uid, key):
                               FROM ballots b JOIN entries e ON e.id=b.entry_id
                               LEFT JOIN voters v ON v.ballot_id=b.id GROUP BY b.id ORDER BY b.id DESC""", (uid,))
         return dict(uid=uid, profiles=profiles, scores=list(SCORES.items()),
-                    ratings=ratings, profile_reviews=profile_reviews, ballots=ballots,
+                    ratings=ratings, entry_reviews=entry_reviews, ballots=ballots,
                     memories=memories, is_admin=is_admin,
                     must_change_password=must_change_password), None
     else:
