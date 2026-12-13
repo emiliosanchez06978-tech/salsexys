@@ -2,7 +2,7 @@
 const view = document.querySelector("#view");
 const tabs = document.querySelector("#tabs");
 const message = document.querySelector("#message");
-const pages = { mine: "Mi lista", hall: "Hall of Fame", group: "Promedio Grupal", people: "Perfiles", memories: "Fotos memorables", buldak: "Buldak" };
+const pages = { mine: "Mi lista", hall: "Hall of Fame", group: "Promedio Grupal", people: "Perfiles", memories: "Hazañas memorables", buldak: "Buldak" };
 let state, page = "mine", person = null, first = "";
 const esc = value => String(value).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const full = p => esc([p.first_name,p.surname].filter(Boolean).join(" "));
@@ -59,16 +59,17 @@ function personal() {
 }
 function memories() {
   const photos = state.memories.map(memory => `<figure class="memory-card">
-    <img loading="lazy" src="/memory/${memory.id}" alt="${esc(memory.caption || "Foto memorable")}">
-    <figcaption>${memory.caption ? `<p>${esc(memory.caption)}</p>` : ""}<small>Compartida por ${full(memory)}</small></figcaption>
+    <img loading="lazy" src="/memory/${memory.id}" alt="${esc(memory.caption || "Hazaña memorable")}">
+    <figcaption>${memory.caption ? `<p>${esc(memory.caption)}</p>` : ""}<small>Compartida por ${full(memory)}</small>
+    ${memory.profile_id === state.uid ? `<button type="button" class="subtle" data-memory-delete="${memory.id}">Borrar</button>` : ""}</figcaption>
   </figure>`).join("");
-  return `<h1>Fotos memorables</h1><p>Una galería compartida para todos.</p>
+  return `<h1>Hazañas memorables</h1><p>Una galería compartida para todos.</p>
   <form id="memory">
     <label for="memory-photo">Elige una foto</label><input id="memory-photo" type="file" accept="image/jpeg,image/webp,image/png" required>
     <label for="memory-caption">Descripción (opcional)</label><textarea id="memory-caption" maxlength="200" rows="3"></textarea>
     <button>Compartir foto</button>
   </form>
-  ${photos ? `<div class="memory-grid">${photos}</div>` : "<p>Todavía no hay fotos memorables.</p>"}`;
+  ${photos ? `<div class="memory-grid">${photos}</div>` : "<p>Todavía no hay hazañas memorables.</p>"}`;
 }
 function hallOfFame() {
   const top = state.ratings.filter(r => r.profile_id === state.uid && r.score !== null).slice(0, 5);
@@ -143,13 +144,13 @@ view.addEventListener("submit", e=>{
     } else if(f.id==="memory") {
       const file=f.querySelector("#memory-photo").files[0];
       await api({op:"memory_add",photo:await fileData(file),caption:f.querySelector("#memory-caption").value});
-      message.textContent="Foto memorable compartida.";
+      message.textContent="Hazaña memorable compartida.";
     } else if(f.id==="nominate") await api({op:"nominate",name:f.querySelector("#name").value});
     await refresh();
   });
 });
 document.addEventListener("click", e=>{
-  const b=e.target.closest("button[data-page],button[data-login],button[data-new],button[data-logout],button[data-remove],button[data-vote],button[data-refresh],button[data-edit-rating]");
+  const b=e.target.closest("button[data-page],button[data-login],button[data-new],button[data-logout],button[data-remove],button[data-vote],button[data-refresh],button[data-edit-rating],button[data-memory-delete]");
   if(!b) return;
   run(async()=>{
     const d=b.dataset;
@@ -161,6 +162,10 @@ document.addEventListener("click", e=>{
       form.scrollIntoView({behavior:"smooth",block:"center"});
       form.querySelector("#score").focus();
       return;
+    }
+    if("memoryDelete" in d) {
+      if (!confirm("¿Borrar esta foto de la galería?")) return;
+      await api({op:"memory_delete",id:Number(d.memoryDelete)});
     }
     if(d.page) page=d.page;
     if(d.login) await api({op:"login",first,id:Number(d.login)});

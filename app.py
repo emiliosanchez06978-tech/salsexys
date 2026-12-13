@@ -222,6 +222,14 @@ def action(db, p, uid, key):
         description = caption(p.get("caption", ""))
         db.execute("""INSERT INTO memorable_photos(profile_id,caption,image)
                       VALUES (?,?,?)""", (uid, description, image))
+    elif op == "memory_delete":
+        memory_id = p.get("id")
+        if type(memory_id) is not int or memory_id <= 0:
+            raise ValueError("Elige una foto válida.")
+        deleted = db.execute("""DELETE FROM memorable_photos
+                                WHERE id=? AND profile_id=?""", (memory_id, uid)).rowcount
+        if not deleted:
+            raise ValueError("Solo puedes borrar las fotos que tú subiste.")
     elif op == "nominate":
         if db.execute("SELECT 1 FROM ballots WHERE status='Abierta'").fetchone():
             raise ValueError("Ya hay una nominación abierta. Actualiza la página.")
@@ -257,7 +265,7 @@ def action(db, p, uid, key):
                               FROM profile_ratings r JOIN entries e ON e.id=r.entry_id
                               WHERE r.score IS NOT NULL
                               GROUP BY e.id ORDER BY mean DESC,e.name_key""")
-        memories = rows(db, """SELECT m.id,m.caption,p.first_name,p.surname
+        memories = rows(db, """SELECT m.id,m.profile_id,m.caption,p.first_name,p.surname
                                FROM memorable_photos m JOIN profiles p ON p.id=m.profile_id
                                ORDER BY m.id DESC""")
         ballots = rows(db, """SELECT b.id,e.display_name,b.status,count(*) AS total,
