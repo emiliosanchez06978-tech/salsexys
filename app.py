@@ -9,6 +9,7 @@ import os
 import re
 import secrets
 import sqlite3
+import time
 import unicodedata
 from contextlib import closing
 from http.cookies import SimpleCookie
@@ -29,6 +30,18 @@ TEMP_PASSWORD = "1234"
 ADMIN_PROFILE_NAME = "Upcountrylist"
 PASSWORD_ITERATIONS = 600_000
 TOP_CATEGORIES = ("perolas", "potorro")
+SITE_ACCESS_PASSWORD = os.getenv("SITE_ACCESS_PASSWORD")
+if SITE_ACCESS_PASSWORD and (
+    len(SITE_ACCESS_PASSWORD) < 12 or len(SITE_ACCESS_PASSWORD) > 128
+    or not SITE_ACCESS_PASSWORD.strip()
+):
+    raise RuntimeError("SITE_ACCESS_PASSWORD debe tener entre 12 y 128 caracteres.")
+SITE_ACCESS_SALT = b"salsexys-site-access-v1"
+SITE_ACCESS_HASH = (
+    hashlib.pbkdf2_hmac("sha256", SITE_ACCESS_PASSWORD.encode("utf-8"),
+                        SITE_ACCESS_SALT, PASSWORD_ITERATIONS)
+    if SITE_ACCESS_PASSWORD else b""
+)
 
 
 def connect():
@@ -61,6 +74,45 @@ def password_matches(profile, value):
     except (TypeError, ValueError):
         return False
     return hmac.compare_digest(expected, profile["password_hash"])
+
+
+def site_password_matches(value):
+    if not SITE_ACCESS_PASSWORD or not isinstance(value, str):
+        return False
+    candidate = hashlib.pbkdf2_hmac("sha256", value.encode("utf-8"),
+                                    SITE_ACCESS_SALT, PASSWORD_ITERATIONS)
+    return hmac.compare_digest(SITE_ACCESS_HASH, candidate)
+
+
+def site_session_valid(token):
+    if not SITE_ACCESS_PASSWORD:
+        return True
+    if not isinstance(token, str) or not token:
+        return False
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    with closing(connect()) as database:
+        return database.execute("""SELECT 1 FROM site_sessions
+                                   WHERE token_hash=? AND password_hash=? AND expires_at>?""",
+                                (token_hash, SITE_ACCESS_HASH.hex(), int(time.time()))).fetchone() is not None
+
+
+def site_access_login(env, headers):
+    size = int(env.get("CONTENT_LENGTH") or 0)
+    if not 0 < size <= 2048 or env.get("HTTP_X_SALSEXYS") != "1":
+        raise ValueError("Solicitud de acceso inválida.")
+    payload = json.loads(env["wsgi.input"].read(size))
+    if not site_password_matches(payload.get("password")):
+        return "401 Unauthorized", json.dumps({"error": "La contraseña de acceso no es correcta."}).encode()
+    token = secrets.token_urlsafe(32)
+    now = int(time.time())
+    with closing(connect()) as database, database:
+        database.execute("DELETE FROM site_sessions WHERE expires_at<=?", (now,))
+        database.execute("INSERT INTO site_sessions VALUES (?,?,?)",
+                         (hashlib.sha256(token.encode("utf-8")).hexdigest(),
+                          SITE_ACCESS_HASH.hex(), now + 43_200))
+    secure = "; Secure" if os.getenv("COOKIE_SECURE") == "1" else ""
+    headers.append(("Set-Cookie", f"sx_access={token}; Path=/; Max-Age=43200; HttpOnly; SameSite=Lax{secure}"))
+    return "200 OK", json.dumps({"ok": True}).encode()
 
 
 with closing(connect()) as database:
@@ -522,48 +574,58 @@ def app(env, start):
     status, mime = "200 OK", "application/json; charset=utf-8"
     path = env["PATH_INFO"]
     try:
-        static = {"/": ("index.html", "text/html; charset=utf-8"),
-                  "/app.js": ("static/app.js", "text/javascript; charset=utf-8"),
-                  "/style.css": ("static/style.css", "text/css; charset=utf-8")}
-        if path in static:
-            file, mime = static[path]
-            body = (ROOT / file).read_bytes()
+        cookies = SimpleCookie()
+        cookies.load(env.get("HTTP_COOKIE", ""))
+        access_token = cookies["sx_access"].value if "sx_access" in cookies else ""
+        if SITE_ACCESS_PASSWORD and path == "/access" and env["REQUEST_METHOD"] == "POST":
+            status, body = site_access_login(env, headers)
+        elif SITE_ACCESS_PASSWORD and not site_session_valid(access_token):
+            if path == "/" and env["REQUEST_METHOD"] == "GET":
+                mime = "text/html; charset=utf-8"
+                body = (ROOT / "access.html").read_bytes()
+            else:
+                raise FileNotFoundError
         else:
-            cookies = SimpleCookie()
-            cookies.load(env.get("HTTP_COOKIE", ""))
-            key = cookies["sx"].value if "sx" in cookies else ""
-            with closing(connect()) as db, db:
-                if path == "/api" and env["REQUEST_METHOD"] == "POST":
-                    size = int(env.get("CONTENT_LENGTH") or 0)
-                    if not 0 < size <= 8_100_000 or env.get("HTTP_X_SALSEXYS") != "1":
-                        raise ValueError("Solicitud inválida o foto demasiado grande.")
-                    payload = json.loads(env["wsgi.input"].read(size))
-                    db.execute("BEGIN" if payload.get("op") == "state" else "BEGIN IMMEDIATE")
-                user = db.execute("SELECT profile_id FROM sessions WHERE token=?", (key,)).fetchone()
-                if path == "/api" and env["REQUEST_METHOD"] == "POST":
-                    data, token = action(db, payload, user[0] if user else None, key)
-                    if token is not None:
-                        secure = "; Secure" if os.getenv("COOKIE_SECURE") == "1" else ""
-                        headers.append(("Set-Cookie", f"sx={token}; Path=/; HttpOnly; SameSite=Lax{secure}"))
-                    body = json.dumps(data).encode()
-                elif user and (m := re.fullmatch(r"/photo/(\d+)/(\d+)", path)):
-                    item = db.execute("""SELECT image FROM profile_photos
-                                         WHERE profile_id=? AND entry_id=?""", m.groups()).fetchone()
-                    if not item:
+            static = {"/": ("index.html", "text/html; charset=utf-8"),
+                      "/app.js": ("static/app.js", "text/javascript; charset=utf-8"),
+                      "/style.css": ("static/style.css", "text/css; charset=utf-8")}
+            if path in static:
+                file, mime = static[path]
+                body = (ROOT / file).read_bytes()
+            else:
+                key = cookies["sx"].value if "sx" in cookies else ""
+                with closing(connect()) as db, db:
+                    if path == "/api" and env["REQUEST_METHOD"] == "POST":
+                        size = int(env.get("CONTENT_LENGTH") or 0)
+                        if not 0 < size <= 8_100_000 or env.get("HTTP_X_SALSEXYS") != "1":
+                            raise ValueError("Solicitud inválida o foto demasiado grande.")
+                        payload = json.loads(env["wsgi.input"].read(size))
+                        db.execute("BEGIN" if payload.get("op") == "state" else "BEGIN IMMEDIATE")
+                    user = db.execute("SELECT profile_id FROM sessions WHERE token=?", (key,)).fetchone()
+                    if path == "/api" and env["REQUEST_METHOD"] == "POST":
+                        data, token = action(db, payload, user[0] if user else None, key)
+                        if token is not None:
+                            secure = "; Secure" if os.getenv("COOKIE_SECURE") == "1" else ""
+                            headers.append(("Set-Cookie", f"sx={token}; Path=/; HttpOnly; SameSite=Lax{secure}"))
+                        body = json.dumps(data).encode()
+                    elif user and (m := re.fullmatch(r"/photo/(\d+)/(\d+)", path)):
+                        item = db.execute("""SELECT image FROM profile_photos
+                                             WHERE profile_id=? AND entry_id=?""", m.groups()).fetchone()
+                        if not item:
+                            raise FileNotFoundError
+                        mime, body = "image/jpeg", item[0]
+                    elif user and (m := re.fullmatch(r"/top-photo/(\d+)", path)):
+                        item = db.execute("SELECT image FROM top_photos WHERE top_id=?", m.groups()).fetchone()
+                        if not item:
+                            raise FileNotFoundError
+                        mime, body = "image/jpeg", item[0]
+                    elif user and (m := re.fullmatch(r"/memory/(\d+)", path)):
+                        item = db.execute("SELECT image FROM memorable_photos WHERE id=?", m.groups()).fetchone()
+                        if not item:
+                            raise FileNotFoundError
+                        mime, body = "image/jpeg", item[0]
+                    else:
                         raise FileNotFoundError
-                    mime, body = "image/jpeg", item[0]
-                elif user and (m := re.fullmatch(r"/top-photo/(\d+)", path)):
-                    item = db.execute("SELECT image FROM top_photos WHERE top_id=?", m.groups()).fetchone()
-                    if not item:
-                        raise FileNotFoundError
-                    mime, body = "image/jpeg", item[0]
-                elif user and (m := re.fullmatch(r"/memory/(\d+)", path)):
-                    item = db.execute("SELECT image FROM memorable_photos WHERE id=?", m.groups()).fetchone()
-                    if not item:
-                        raise FileNotFoundError
-                    mime, body = "image/jpeg", item[0]
-                else:
-                    raise FileNotFoundError
     except (ValueError, AttributeError, TypeError) as err:
         status, body = "400 Bad Request", json.dumps({"error": str(err)}).encode()
     except FileNotFoundError:

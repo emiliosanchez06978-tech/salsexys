@@ -56,6 +56,11 @@ CREATE TABLE IF NOT EXISTS sessions (
     token TEXT PRIMARY KEY,
     profile_id INTEGER NOT NULL REFERENCES profiles
 );
+CREATE TABLE IF NOT EXISTS site_sessions (
+    token_hash TEXT PRIMARY KEY,
+    password_hash TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS ballots (
     id INTEGER PRIMARY KEY,
     entry_id INTEGER NOT NULL REFERENCES entries,
