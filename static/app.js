@@ -2,8 +2,8 @@
 const view = document.querySelector("#view");
 const tabs = document.querySelector("#tabs");
 const message = document.querySelector("#message");
-const pages = { mine: "Mi lista", hall: "Hall of Fame", group: "Promedio Grupal", people: "Perfiles", memories: "Hazañas memorables", buldak: "Buldak" };
-let state, page = "mine", person = null, first = "";
+const pages = { mine: "Mi lista", hall: "Hall of Fame", people: "Perfiles", memories: "Hazañas memorables", buldak: "Buldak" };
+let state, page = "mine", person = null, first = "", candidates = [];
 const esc = value => String(value).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const full = p => esc([p.first_name,p.surname].filter(Boolean).join(" "));
 
@@ -28,19 +28,29 @@ function login() {
   view.innerHTML = `<section><h1>Pon tu nombre pa</h1><form id="lookup">${inputName("first","Tu nombre")}<button>Continuar</button></form></section>`;
 }
 function choose(matches) {
+  candidates = matches;
   view.innerHTML = `<section><h1>¿Eres esta persona?</h1>${matches.map(p => `<p><button data-login="${p.id}">Sí, soy ${full(p)}</button></p>`).join("")}
   <button data-new>No, crear mi perfil</button></section>`;
 }
+function passwordChangeForm(force) {
+  return `<form id="password-change">
+  ${force ? "" : `<label for="current-password">Contraseña actual</label><input id="current-password" type="password" autocomplete="current-password" required>`}
+  <label for="new-password">Nueva contraseña</label><input id="new-password" type="password" minlength="8" maxlength="128" autocomplete="new-password" required>
+  <label for="confirm-password">Confirma la nueva contraseña</label><input id="confirm-password" type="password" minlength="8" maxlength="128" autocomplete="new-password" required>
+  <small>Usa entre 8 y 128 caracteres.</small>
+  <button>Guardar contraseña</button></form>`;
+}
 function table(id, editable) {
+  const canChange = id === state.uid;
   const tier = (score, label) => {
     const list = state.ratings.filter(r => r.profile_id === id && r.score === score);
     return `<div class="tier"><h3><b>${score}</b> ${esc(label)}</h3>${list.length ? "<ul>"+list.map(r =>
       `${r.has_photo ? `<li><img loading="lazy" alt="Foto de ${esc(r.display_name)}" src="/photo/${id}/${r.entry_id}">` : "<li>"}
-      <span>${esc(r.display_name)}</span> ${socialLink(r)} ${editable ? `<button type="button" class="subtle" data-edit-rating="${esc(r.display_name)}" data-score="${score}">Cambiar salsa</button> <button type="button" class="subtle" data-remove="${r.entry_id}" aria-label="Quitar a ${esc(r.display_name)}">Quitar</button>` : ""}</li>`).join("")+"</ul>" : "<small>Sin nombres</small>"}</div>`;
+      <span>${esc(r.display_name)}</span> ${socialLink(r)} ${canChange ? `<button type="button" class="subtle" data-edit-rating="${esc(r.display_name)}" data-score="${score}">Cambiar salsa</button>` : ""} ${editable ? `<button type="button" class="subtle" data-remove="${r.entry_id}" data-profile="${id}" aria-label="Quitar a ${esc(r.display_name)}">Quitar</button>` : ""}</li>`).join("")+"</ul>" : "<small>Sin nombres</small>"}</div>`;
   };
   const unclassified = state.ratings.filter(r => r.profile_id === id && r.score == null);
   return (unclassified.length ? `<div class="tier"><h3>Sin clasificar</h3><ul>${unclassified.map(r =>
-    `<li><span>${esc(r.display_name)}</span> ${socialLink(r)} ${editable ? `<button class="subtle" data-remove="${r.entry_id}" aria-label="Quitar a ${esc(r.display_name)}">Quitar</button>` : ""}</li>`).join("")}</ul></div>` : "") +
+    `<li><span>${esc(r.display_name)}</span> ${socialLink(r)} ${editable ? `<button type="button" class="subtle" data-remove="${r.entry_id}" data-profile="${id}" aria-label="Quitar a ${esc(r.display_name)}">Quitar</button>` : ""}</li>`).join("")}</ul></div>` : "") +
     state.scores.map(([score,label]) => tier(score,label)).join("");
 }
 function personal() {
@@ -49,7 +59,7 @@ function personal() {
   <label for="profile-first">Nombre</label><input id="profile-first" name="first" maxlength="80" required value="${esc(me.first_name)}">
   <label for="profile-surname">Apellido</label><input id="profile-surname" name="surname" maxlength="80" value="${esc(me.surname)}">
   <small>Tu nombre será visible para el grupo.</small>
-  <button>Guardar perfil</button></form></details><details open><summary>Clasificar a una persona</summary><form id="rate">
+  <button>Guardar perfil</button></form></details><details><summary>Cambiar contraseña</summary>${passwordChangeForm(false)}</details><details open><summary>Clasificar a una persona</summary><form id="rate">
   ${inputName("name","Nombre de la persona")}${socialField()}<small>El enlace se comparte en las clasificaciones de esta persona.</small>
   <label for="score">Salsa y puntuación</label>
   <select id="score" required><option value="">Elige una salsa</option>${state.scores.map(([v,l]) => `<option value="${v}">${v} · ${esc(l)}</option>`).join("")}</select>
@@ -61,7 +71,7 @@ function memories() {
   const photos = state.memories.map(memory => `<figure class="memory-card">
     <img loading="lazy" src="/memory/${memory.id}" alt="${esc(memory.caption || "Hazaña memorable")}">
     <figcaption>${memory.caption ? `<p>${esc(memory.caption)}</p>` : ""}<small>Compartida por ${full(memory)}</small>
-    ${memory.profile_id === state.uid ? `<button type="button" class="subtle" data-memory-delete="${memory.id}">Borrar</button>` : ""}</figcaption>
+    ${memory.profile_id === state.uid || state.is_admin ? `<button type="button" class="subtle" data-memory-delete="${memory.id}">Borrar</button>` : ""}</figcaption>
   </figure>`).join("");
   return `<h1>Hazañas memorables</h1><p>Una galería compartida para todos.</p>
   <form id="memory">
@@ -85,24 +95,30 @@ function voting() {
   return `<h1>Buldak</h1><p>Titular actual · <strong>${holder ? esc(holder.display_name) : "Vacante"}</strong></p>
   ${open ? `<h2>Votación por ${esc(open.display_name)}</h2>
   <p>Sí: ${open.yes || 0} · No: ${open.no || 0} · Se necesitan ${Math.floor(open.total/2)+1} votos a favor.</p>
-  ${open.mine === -1 ? `<button data-vote="1" data-id="${open.id}">Votar sí</button> <button data-vote="0" data-id="${open.id}">Votar no</button>` : open.mine == null ? "Tu perfil podrá votar en la próxima nominación." : "Tu voto quedó registrado."}` :
+  ${open.mine === -1 ? `<button data-vote="1" data-id="${open.id}">Votar sí</button> <button data-vote="0" data-id="${open.id}">Votar no</button>` : open.mine == null ? "Tu perfil podrá votar en la próxima nominación." : "Tu voto quedó registrado."}
+  ${state.is_admin ? `<button type="button" class="subtle" data-admin-delete-ballot="${open.id}">Borrar votación</button>` : ""}` :
   `<form id="nominate">${inputName("name","¿A quién nominas?")}<small>Tu nominación cuenta como un voto a favor. Participan los perfiles registrados al abrir la votación.</small><button>Nominar</button></form>`}
   <button class="subtle" data-refresh>Actualizar votación</button><h2>Historial</h2>
-  ${state.ballots.filter(b=>b.status!=="Abierta").map(b=>`<p>${esc(b.display_name)} · ${b.status} · Sí: ${b.yes||0} / No: ${b.no||0}</p>`).join("") || "Todavía no hay votaciones cerradas."}`;
+  ${state.ballots.filter(b=>b.status!=="Abierta").map(b=>`<p>${esc(b.display_name)} · ${b.status} · Sí: ${b.yes||0} / No: ${b.no||0} ${state.is_admin ? `<button type="button" class="subtle" data-admin-delete-ballot="${b.id}">Borrar</button>` : ""}</p>`).join("") || "Todavía no hay votaciones cerradas."}`;
 }
 function render() {
   if (state.login) { login(); return; }
   const me = state.profiles.find(p=>p.id===state.uid);
+  if (state.must_change_password) {
+    tabs.innerHTML = "";
+    view.innerHTML = `<section><small>Perfil · ${full(me)}</small><h1>Cambia tu contraseña</h1><p>Debes elegir una contraseña personal antes de continuar.</p>${passwordChangeForm(true)}<button type="button" class="subtle" data-logout>Salir</button></section>`;
+    return;
+  }
   tabs.innerHTML = Object.entries(pages).map(([k,l])=>`<button class="tab" data-page="${k}" aria-pressed="${k===page}">${l}</button>`).join("") + '<button class="subtle" data-logout>Salir</button>';
   let content;
   if (page==="mine") content=personal();
   if (page==="hall") content=hallOfFame();
-  if (page==="group") content=`<h1>Promedio del grupo</h1><p>Promedio de las clasificaciones acumuladas, sin reiniciarse por mes.</p>`+
-    (state.ranking.length ? '<ol>'+state.ranking.map(r=>`<li><strong>${esc(r.display_name)}</strong> ${socialLink(r)} · ${r.mean.toLocaleString("es-MX",{maximumFractionDigits:2})} puntos · ${r.votes} calif.</li>`).join("")+'</ol>' : "Todavía no hay clasificaciones.");
   if (page==="memories") content=memories();
   if (page==="people") {
     const member=state.profiles.find(p=>p.id===person) || me;
-    content=`<h1>Perfiles</h1><label for="profile">Ver la lista de</label><select id="profile">${state.profiles.map(p=>`<option value="${p.id}" ${p.id===member.id?"selected":""}>${full(p)}</option>`).join("")}</select><h2>${full(member)}</h2>${table(member.id,false)}`;
+    const editable = member.id===state.uid || state.is_admin;
+    content=`<h1>Perfiles</h1><label for="profile">Ver la lista de</label><select id="profile">${state.profiles.map(p=>`<option value="${p.id}" ${p.id===member.id?"selected":""}>${full(p)}</option>`).join("")}</select><h2>${full(member)}</h2>${table(member.id,editable)}
+    ${state.is_admin && member.id!==state.uid ? `<button type="button" class="subtle" data-admin-delete-profile="${member.id}">Borrar perfil y sus datos</button>` : ""}`;
   }
   if (page==="buldak") content=voting();
   view.innerHTML=`<section><small>Perfil · ${full(me)}</small>${content}</section>`;
@@ -133,6 +149,14 @@ view.addEventListener("submit", e=>{
       const result=await api({op:"lookup",first});
       if(result.matches) {choose(result.matches); return;}
     } else if(f.id==="register") await api({op:"register",first,surname:f.elements.surname.value});
+    else if(f.id==="login") await api({op:"login",first,id:Number(f.dataset.profile),password:f.querySelector("#login-password").value});
+    else if(f.id==="password-change") {
+      const current=f.querySelector("#current-password");
+      await api({op:"change_password",current_password:current ? current.value : null,
+        new_password:f.querySelector("#new-password").value,
+        confirm_password:f.querySelector("#confirm-password").value});
+      message.textContent="Contraseña actualizada.";
+    }
     else if(f.id==="profile-edit") {
       await api({op:"profile",first:f.elements.first.value,surname:f.elements.surname.value});
       message.textContent="Perfil actualizado.";
@@ -150,11 +174,20 @@ view.addEventListener("submit", e=>{
   });
 });
 document.addEventListener("click", e=>{
-  const b=e.target.closest("button[data-page],button[data-login],button[data-new],button[data-logout],button[data-remove],button[data-vote],button[data-refresh],button[data-edit-rating],button[data-memory-delete]");
+  const b=e.target.closest("button[data-page],button[data-login],button[data-new],button[data-logout],button[data-remove],button[data-vote],button[data-refresh],button[data-edit-rating],button[data-memory-delete],button[data-back-login],button[data-admin-delete-profile],button[data-admin-delete-ballot]");
   if(!b) return;
   run(async()=>{
     const d=b.dataset;
     if("new" in d) {view.innerHTML=`<section><h1>Crear perfil de ${esc(first)}</h1><form id="register">${inputName("surname","Tu apellido")}<button>Crear perfil</button></form></section>`;return;}
+    if("backLogin" in d) {choose(candidates);return;}
+    if(d.login) {
+      const selected=candidates.find(profile=>profile.id===Number(d.login));
+      if (!selected) throw Error("Elige un perfil de la lista.");
+      view.innerHTML=`<section><h1>Contraseña de ${full(selected)}</h1><form id="login" data-profile="${selected.id}">
+      <label for="login-password">Contraseña</label><input id="login-password" type="password" autocomplete="current-password" required>
+      <button>Entrar</button></form><button type="button" class="subtle" data-back-login>Volver</button></section>`;
+      return;
+    }
     if("editRating" in d) {
       const form=view.querySelector("#rate");
       form.querySelector("#name").value=d.editRating;
@@ -167,10 +200,18 @@ document.addEventListener("click", e=>{
       if (!confirm("¿Borrar esta foto de la galería?")) return;
       await api({op:"memory_delete",id:Number(d.memoryDelete)});
     }
+    if("adminDeleteProfile" in d) {
+      if (!confirm("¿Borrar este perfil y todas sus clasificaciones, fotos y votos?")) return;
+      await api({op:"admin_delete_profile",id:Number(d.adminDeleteProfile)});
+      person=null;
+    }
+    if("adminDeleteBallot" in d) {
+      if (!confirm("¿Borrar esta votación y sus votos?")) return;
+      await api({op:"admin_delete_ballot",id:Number(d.adminDeleteBallot)});
+    }
     if(d.page) page=d.page;
-    if(d.login) await api({op:"login",first,id:Number(d.login)});
     if("logout" in d) {await api({op:"logout"}); page="mine";person=null;}
-    if(d.remove && confirm("¿Quitar esta Salsita rica  y su foto de tu lista?")) await api({op:"remove",id:Number(d.remove)});
+    if(d.remove && confirm("¿Quitar esta Salsita rica  y su foto de tu lista?")) await api({op:"remove",id:Number(d.remove),profile_id:Number(d.profile)});
     if("vote" in d) await api({op:"vote",id:Number(d.id),choice:Number(d.vote)});
     await refresh();
   });

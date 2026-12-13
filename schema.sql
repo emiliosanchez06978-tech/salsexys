@@ -10,6 +10,10 @@ CREATE TABLE IF NOT EXISTS profiles (
     first_key TEXT NOT NULL,
     surname TEXT NOT NULL DEFAULT '',
     surname_key TEXT NOT NULL DEFAULT '',
+    password_salt TEXT NOT NULL DEFAULT '',
+    password_hash TEXT NOT NULL DEFAULT '',
+    must_change_password INTEGER NOT NULL DEFAULT 1 CHECK (must_change_password IN (0,1)),
+    is_admin INTEGER NOT NULL DEFAULT 0 CHECK (is_admin IN (0,1)),
     UNIQUE (first_key, surname_key)
 );
 

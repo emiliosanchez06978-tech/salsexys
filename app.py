@@ -1,6 +1,8 @@
 
 import base64
 import binascii
+import hashlib
+import hmac
 import io
 import json
 import os
@@ -23,6 +25,9 @@ SCORES = {20: "Atomic Spice", 10: "Mango habanero", 9: "Buffalo",
           8: "Jerk Jamaicana", 7: "Kung pao", 6: "Caribbean Scotch Bonnet",
           5: "Tamarindo chipotle", 4: "Hot BBQ", 3: "BBQ", 2: "Ajo parmesano",
           1: "Teriyaki", 0: "Mostaza Maple"}
+TEMP_PASSWORD = "1234"
+ADMIN_PROFILE_NAME = "Upcountrylist"
+PASSWORD_ITERATIONS = 600_000
 
 
 def connect():
@@ -30,6 +35,31 @@ def connect():
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys=ON")
     return db
+
+
+def password_record(value):
+    salt = secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", value.encode("utf-8"), salt, PASSWORD_ITERATIONS)
+    return salt.hex(), digest.hex()
+
+
+def valid_password(value):
+    if not isinstance(value, str) or not 8 <= len(value) <= 128:
+        raise ValueError("La contraseña nueva debe tener entre 8 y 128 caracteres.")
+    if value == TEMP_PASSWORD:
+        raise ValueError("Elige una contraseña distinta de la temporal.")
+    return value
+
+
+def password_matches(profile, value):
+    if not isinstance(value, str):
+        return False
+    try:
+        salt = bytes.fromhex(profile["password_salt"])
+        expected = hashlib.pbkdf2_hmac("sha256", value.encode("utf-8"), salt, PASSWORD_ITERATIONS).hex()
+    except (TypeError, ValueError):
+        return False
+    return hmac.compare_digest(expected, profile["password_hash"])
 
 
 with closing(connect()) as database:
@@ -71,6 +101,45 @@ with closing(connect()) as database:
         if "social_url" not in entry_columns:
             database.execute("ALTER TABLE entries ADD COLUMN social_url TEXT NOT NULL DEFAULT ''")
         database.execute("INSERT INTO app_migrations(name) VALUES (?)", (social_migration,))
+    password_migration = "profile_passwords_admin_v1"
+    if not database.execute("SELECT 1 FROM app_migrations WHERE name=?",
+                            (password_migration,)).fetchone():
+        try:
+            admin_password = valid_password(os.getenv("ADMIN_INITIAL_PASSWORD"))
+        except ValueError as err:
+            raise RuntimeError(
+                "Configura ADMIN_INITIAL_PASSWORD con una clave propia de al menos 8 caracteres antes del primer inicio."
+            ) from err
+        profile_columns = {row[1] for row in database.execute("PRAGMA table_info(profiles)")}
+        if "password_salt" not in profile_columns:
+            database.execute("ALTER TABLE profiles ADD COLUMN password_salt TEXT NOT NULL DEFAULT ''")
+        if "password_hash" not in profile_columns:
+            database.execute("ALTER TABLE profiles ADD COLUMN password_hash TEXT NOT NULL DEFAULT ''")
+        if "must_change_password" not in profile_columns:
+            database.execute("ALTER TABLE profiles ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 1")
+        if "is_admin" not in profile_columns:
+            database.execute("ALTER TABLE profiles ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0")
+        admin_first_key = unicodedata.normalize("NFC", ADMIN_PROFILE_NAME).casefold()
+        admin = database.execute("""SELECT id FROM profiles
+                                    WHERE first_key=? AND surname_key=''""",
+                                 (admin_first_key,)).fetchone()
+        admin_id = admin[0] if admin else None
+        for profile in database.execute("SELECT id FROM profiles").fetchall():
+            initial_password = admin_password if profile[0] == admin_id else TEMP_PASSWORD
+            salt, digest = password_record(initial_password)
+            database.execute("""UPDATE profiles
+                                SET password_salt=?,password_hash=?,must_change_password=1,is_admin=?
+                                WHERE id=?""",
+                             (salt, digest, int(profile[0] == admin_id), profile[0]))
+        if admin_id is None:
+            salt, digest = password_record(admin_password)
+            database.execute("""INSERT INTO profiles
+                (first_name,first_key,surname,surname_key,password_salt,password_hash,
+                 must_change_password,is_admin)
+                VALUES (?,?, '', '', ?, ?, 1, 1)""",
+                (ADMIN_PROFILE_NAME, admin_first_key, salt, digest))
+        database.execute("DELETE FROM sessions")
+        database.execute("INSERT INTO app_migrations(name) VALUES (?)", (password_migration,))
     database.commit()
 
 
@@ -165,17 +234,22 @@ def action(db, p, uid, key):
         if op == "lookup" and matches:
             return {"matches": matches}, None
         if op == "login":
-            ids = [r["id"] for r in matches]
-            uid = p.get("id")
-            if uid not in ids:
-                raise ValueError("Elige un perfil de la lista.")
+            profile = db.execute("""SELECT id,password_salt,password_hash FROM profiles
+                                    WHERE id=? AND first_key=?""",
+                                 (p.get("id"), first.casefold())).fetchone()
+            if not profile or not password_matches(profile, p.get("password")):
+                raise ValueError("Nombre o contraseña incorrectos.")
+            uid = profile["id"]
         else:
             surname = name(p.get("surname")) if matches else ""
             if any(r["surname"].casefold() == surname.casefold() for r in matches):
                 raise ValueError("Ya existe ese nombre completo. Agrega tu segundo apellido.")
-            uid = db.execute("""INSERT INTO profiles(first_name,first_key,surname,surname_key)
-                                VALUES (?,?,?,?)""",
-                             (first, first.casefold(), surname, surname.casefold())).lastrowid
+            salt, digest = password_record(TEMP_PASSWORD)
+            uid = db.execute("""INSERT INTO profiles
+                (first_name,first_key,surname,surname_key,password_salt,password_hash,
+                 must_change_password,is_admin)
+                VALUES (?,?,?,?,?,?,1,0)""",
+                (first, first.casefold(), surname, surname.casefold(), salt, digest)).lastrowid
         token = secrets.token_urlsafe(32)
         db.execute("INSERT INTO sessions VALUES (?,?)", (token, uid))
         return {"ok": True}, token
@@ -183,9 +257,31 @@ def action(db, p, uid, key):
         if op == "state":
             return {"login": True}, None
         raise ValueError("Ingresa a tu perfil.")
+    auth = db.execute("SELECT is_admin,must_change_password FROM profiles WHERE id=?", (uid,)).fetchone()
+    if not auth:
+        raise ValueError("El perfil ya no existe.")
+    is_admin = bool(auth["is_admin"])
+    must_change_password = bool(auth["must_change_password"])
     if op == "logout":
         db.execute("DELETE FROM sessions WHERE token=?", (key,))
         return {"login": True}, ""
+    if must_change_password and op not in ("state", "change_password"):
+        raise ValueError("Cambia tu contraseña antes de continuar.")
+    if op == "change_password":
+        if not must_change_password:
+            current = db.execute("""SELECT password_salt,password_hash FROM profiles
+                                    WHERE id=?""", (uid,)).fetchone()
+            if not password_matches(current, p.get("current_password")):
+                raise ValueError("La contraseña actual no es correcta.")
+        password = valid_password(p.get("new_password"))
+        if password != p.get("confirm_password"):
+            raise ValueError("Las contraseñas nuevas no coinciden.")
+        salt, digest = password_record(password)
+        db.execute("""UPDATE profiles
+                      SET password_salt=?,password_hash=?,must_change_password=0
+                      WHERE id=?""", (salt, digest, uid))
+        db.execute("DELETE FROM sessions WHERE profile_id=? AND token<>?", (uid, key))
+        return {"ok": True}, None
     if op == "rate":
         score = p.get("score")
         if type(score) is not int or score not in SCORES:
@@ -201,8 +297,13 @@ def action(db, p, uid, key):
             db.execute("INSERT OR REPLACE INTO profile_photos VALUES (?,?,?)",
                        (uid, eid, photo(p["photo"])))
     elif op == "remove":
-        db.execute("DELETE FROM profile_ratings WHERE profile_id=? AND entry_id=?",
-                   (uid, p.get("id")))
+        target_profile = p.get("profile_id", uid)
+        if type(target_profile) is not int or (target_profile != uid and not is_admin):
+            raise ValueError("No tienes permiso para borrar esta clasificación.")
+        deleted = db.execute("DELETE FROM profile_ratings WHERE profile_id=? AND entry_id=?",
+                             (target_profile, p.get("id"))).rowcount
+        if not deleted:
+            raise ValueError("No se encontró esa clasificación.")
     elif op == "profile":
         first = name(p.get("first"))
         raw_surname = p.get("surname", "")
@@ -226,10 +327,43 @@ def action(db, p, uid, key):
         memory_id = p.get("id")
         if type(memory_id) is not int or memory_id <= 0:
             raise ValueError("Elige una foto válida.")
-        deleted = db.execute("""DELETE FROM memorable_photos
-                                WHERE id=? AND profile_id=?""", (memory_id, uid)).rowcount
+        sql = "DELETE FROM memorable_photos WHERE id=?"
+        args = (memory_id,)
+        if not is_admin:
+            sql += " AND profile_id=?"
+            args += (uid,)
+        deleted = db.execute(sql, args).rowcount
         if not deleted:
-            raise ValueError("Solo puedes borrar las fotos que tú subiste.")
+            raise ValueError("No tienes permiso para borrar esa foto o ya no existe.")
+    elif op == "admin_delete_profile":
+        if not is_admin:
+            raise ValueError("Solo el administrador puede borrar perfiles.")
+        profile_id = p.get("id")
+        if type(profile_id) is not int or profile_id <= 0 or profile_id == uid:
+            raise ValueError("No puedes borrar ese perfil.")
+        target = db.execute("SELECT is_admin FROM profiles WHERE id=?", (profile_id,)).fetchone()
+        if not target:
+            raise ValueError("No se encontró ese perfil.")
+        if target["is_admin"] and db.execute("SELECT count(*) FROM profiles WHERE is_admin=1").fetchone()[0] <= 1:
+            raise ValueError("No se puede borrar el último perfil administrador.")
+        db.execute("DELETE FROM sessions WHERE profile_id=?", (profile_id,))
+        db.execute("DELETE FROM voters WHERE profile_id=?", (profile_id,))
+        db.execute("DELETE FROM profile_ratings WHERE profile_id=?", (profile_id,))
+        db.execute("DELETE FROM memorable_photos WHERE profile_id=?", (profile_id,))
+        db.execute("DELETE FROM profiles WHERE id=?", (profile_id,))
+        db.execute("""DELETE FROM ballots
+                      WHERE status='Abierta'
+                        AND NOT EXISTS (SELECT 1 FROM voters WHERE voters.ballot_id=ballots.id)""")
+    elif op == "admin_delete_ballot":
+        if not is_admin:
+            raise ValueError("Solo el administrador puede borrar votaciones.")
+        ballot_id = p.get("id")
+        if type(ballot_id) is not int or ballot_id <= 0:
+            raise ValueError("Elige una votación válida.")
+        if not db.execute("SELECT 1 FROM ballots WHERE id=?", (ballot_id,)).fetchone():
+            raise ValueError("No se encontró esa votación.")
+        db.execute("DELETE FROM voters WHERE ballot_id=?", (ballot_id,))
+        db.execute("DELETE FROM ballots WHERE id=?", (ballot_id,))
     elif op == "nominate":
         if db.execute("SELECT 1 FROM ballots WHERE status='Abierta'").fetchone():
             raise ValueError("Ya hay una nominación abierta. Actualiza la página.")
@@ -261,21 +395,17 @@ def action(db, p, uid, key):
                               FROM profile_ratings r JOIN entries e ON e.id=r.entry_id
                               LEFT JOIN profile_photos p USING(profile_id,entry_id)
                               ORDER BY r.score DESC,e.name_key""")
-        ranking = rows(db, """SELECT e.display_name,e.social_url,avg(r.score) AS mean,count(r.score) AS votes
-                              FROM profile_ratings r JOIN entries e ON e.id=r.entry_id
-                              WHERE r.score IS NOT NULL
-                              GROUP BY e.id ORDER BY mean DESC,e.name_key""")
         memories = rows(db, """SELECT m.id,m.profile_id,m.caption,p.first_name,p.surname
                                FROM memorable_photos m JOIN profiles p ON p.id=m.profile_id
                                ORDER BY m.id DESC""")
-        ballots = rows(db, """SELECT b.id,e.display_name,b.status,count(*) AS total,
+        ballots = rows(db, """SELECT b.id,e.display_name,b.status,count(v.profile_id) AS total,
                               sum(v.choice=1) AS yes,sum(v.choice=0) AS no,
                               max(CASE WHEN v.profile_id=? THEN coalesce(v.choice,-1) END) AS mine
                               FROM ballots b JOIN entries e ON e.id=b.entry_id
-                              JOIN voters v ON v.ballot_id=b.id GROUP BY b.id ORDER BY b.id DESC""", (uid,))
+                              LEFT JOIN voters v ON v.ballot_id=b.id GROUP BY b.id ORDER BY b.id DESC""", (uid,))
         return dict(uid=uid, profiles=profiles, scores=list(SCORES.items()),
-                    ratings=ratings, ranking=ranking, ballots=ballots,
-                    memories=memories), None
+                    ratings=ratings, ballots=ballots, memories=memories, is_admin=is_admin,
+                    must_change_password=must_change_password), None
     else:
         raise ValueError("Acción desconocida.")
     return {"ok": True}, None
