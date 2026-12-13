@@ -38,6 +38,13 @@ CREATE TABLE IF NOT EXISTS entry_reviews (
     PRIMARY KEY (reviewer_id, entry_id)
 );
 
+CREATE TABLE IF NOT EXISTS entry_comments (
+    reviewer_id INTEGER NOT NULL REFERENCES profiles(id),
+    entry_id INTEGER NOT NULL REFERENCES entries(id),
+    comment TEXT NOT NULL CHECK (length(trim(comment)) BETWEEN 1 AND 300),
+    PRIMARY KEY (reviewer_id, entry_id)
+);
+
 CREATE TABLE IF NOT EXISTS profile_photos (
     profile_id INTEGER NOT NULL,
     entry_id INTEGER NOT NULL,

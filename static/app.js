@@ -55,21 +55,44 @@ function profileMenu(me) {
 function entryReviews(item) {
   const reviews = state.entry_reviews.filter(review => review.entry_id === item.entry_id);
   const mine = reviews.find(review => review.reviewer_id === state.uid);
+  const comments = state.entry_comments.filter(comment => comment.entry_id === item.entry_id);
+  const myComment = comments.find(comment => comment.reviewer_id === state.uid);
   const reviewList = reviews.map(review => {
     const sauce = state.scores.find(([score]) => score === review.score);
     const reviewer = esc([review.reviewer_first_name,review.reviewer_surname].filter(Boolean).join(" "));
     return `<li><strong>${reviewer}</strong><span class="review-score" style="--salsa-color:${salsaColor(review.score)}">${review.score} · ${esc(sauce[1])}</span></li>`;
   }).join("");
+  const commentList = comments.map(comment => {
+    const reviewer = esc([comment.reviewer_first_name,comment.reviewer_surname].filter(Boolean).join(" "));
+    return `<li><strong>${reviewer}</strong><p>${esc(comment.comment)}</p></li>`;
+  }).join("");
   return `<details class="entry-review" data-entry-review-id="${item.entry_id}">
-    <summary>Calificar a ${esc(item.display_name)} · ${reviews.length}</summary>
-    <div class="entry-review-content"><form data-entry-review data-entry="${item.entry_id}">
-      <label>Tu calificación con una salsa</label>
-      <select name="score" required><option value="">Elige una salsa</option>${state.scores.map(([score,label]) =>
-        `<option value="${score}" ${mine && mine.score === score ? "selected" : ""}>${score} · ${esc(label)}</option>`).join("")}</select>
-      <small>Puedes cambiar tu calificación. Los votos individuales son visibles para todos.</small>
-      <button>${mine ? "Actualizar calificación" : "Calificar"}</button>
-      <span class="entry-review-status save-status" role="status" aria-live="polite"></span>
-    </form>${reviewList ? `<ul class="review-list">${reviewList}</ul>` : "<p>Aún no hay calificaciones.</p>"}</div>
+    <summary>Calificar o comentar a ${esc(item.display_name)} · ${reviews.length} calificaciones · ${comments.length} comentarios</summary>
+    <div class="entry-review-content">
+      <details class="entry-review-option entry-rating-section">
+        <summary>Calificar con una salsa (${reviews.length})</summary>
+        <form data-entry-review data-entry="${item.entry_id}">
+          <label>Tu calificación con una salsa</label>
+          <select name="score" required><option value="">Elige una salsa</option>${state.scores.map(([score,label]) =>
+            `<option value="${score}" ${mine && mine.score === score ? "selected" : ""}>${score} · ${esc(label)}</option>`).join("")}</select>
+          <small>Puedes cambiar tu calificación. Los votos individuales son visibles para todos.</small>
+          <button>${mine ? "Actualizar calificación" : "Calificar"}</button>
+          <span class="entry-review-status save-status" role="status" aria-live="polite"></span>
+        </form>
+        ${reviewList ? `<ul class="review-list">${reviewList}</ul>` : "<p>Aún no hay calificaciones.</p>"}
+      </details>
+      <details class="entry-review-option entry-comment-section">
+        <summary>Escribir un comentario (${comments.length})</summary>
+        <form data-entry-comment data-entry="${item.entry_id}">
+          <label for="entry-comment-${item.entry_id}">Comentario público</label>
+          <textarea id="entry-comment-${item.entry_id}" name="comment" rows="3" maxlength="300" required>${myComment ? esc(myComment.comment) : ""}</textarea>
+          <small>Hasta 300 caracteres. Puedes editar tu comentario después.</small>
+          <button>${myComment ? "Actualizar comentario" : "Publicar comentario"}</button>
+          <span class="entry-comment-status save-status" role="status" aria-live="polite"></span>
+        </form>
+        ${commentList ? `<ul class="entry-comment-list">${commentList}</ul>` : "<p>Aún no hay comentarios.</p>"}
+      </details>
+    </div>
   </details>`;
 }
 function table(id, editable) {
@@ -199,7 +222,18 @@ document.addEventListener("submit", e=>{
       await refresh();
       const details = view.querySelector(`[data-entry-review-id="${entryId}"]`);
       details.open = true;
+      details.querySelector(".entry-rating-section").open = true;
       details.querySelector(".entry-review-status").textContent="Calificación guardada.";
+      return;
+    }
+    else if(f.matches("form[data-entry-comment]")) {
+      const entryId = Number(f.dataset.entry);
+      await api({op:"entry_comment",entry_id:entryId,comment:f.querySelector('[name="comment"]').value});
+      await refresh();
+      const details = view.querySelector(`[data-entry-review-id="${entryId}"]`);
+      details.open = true;
+      details.querySelector(".entry-comment-section").open = true;
+      details.querySelector(".entry-comment-status").textContent="Comentario guardado.";
       return;
     }
     else if(f.id==="rate") {

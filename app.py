@@ -165,6 +165,15 @@ def caption(value):
     return value
 
 
+def review_comment(value):
+    if not isinstance(value, str):
+        raise ValueError("Escribe un comentario válido.")
+    value = " ".join(unicodedata.normalize("NFC", value).split())
+    if not 1 <= len(value) <= 300:
+        raise ValueError("El comentario debe tener entre 1 y 300 caracteres.")
+    return value
+
+
 def social_url(value):
     if not isinstance(value, str):
         raise ValueError("Agrega un enlace válido de Instagram o TikTok.")
@@ -309,6 +318,17 @@ def action(db, p, uid, key):
                       VALUES (?,?,?)
                       ON CONFLICT(reviewer_id,entry_id) DO UPDATE SET score=excluded.score""",
                    (uid, entry_id, score))
+    elif op == "entry_comment":
+        entry_id = p.get("entry_id")
+        if type(entry_id) is not int or entry_id <= 0:
+            raise ValueError("Elige una persona válida.")
+        if not db.execute("SELECT 1 FROM entries WHERE id=?", (entry_id,)).fetchone():
+            raise ValueError("No se encontró esa persona clasificada.")
+        comment = review_comment(p.get("comment"))
+        db.execute("""INSERT INTO entry_comments(reviewer_id,entry_id,comment)
+                      VALUES (?,?,?)
+                      ON CONFLICT(reviewer_id,entry_id) DO UPDATE SET comment=excluded.comment""",
+                   (uid, entry_id, comment))
     elif op == "remove":
         target_profile = p.get("profile_id", uid)
         if type(target_profile) is not int or (target_profile != uid and not is_admin):
@@ -363,6 +383,7 @@ def action(db, p, uid, key):
         db.execute("DELETE FROM voters WHERE profile_id=?", (profile_id,))
         db.execute("DELETE FROM profile_ratings WHERE profile_id=?", (profile_id,))
         db.execute("DELETE FROM entry_reviews WHERE reviewer_id=?", (profile_id,))
+        db.execute("DELETE FROM entry_comments WHERE reviewer_id=?", (profile_id,))
         db.execute("DELETE FROM memorable_photos WHERE profile_id=?", (profile_id,))
         db.execute("DELETE FROM profiles WHERE id=?", (profile_id,))
         db.execute("""DELETE FROM ballots
@@ -418,14 +439,20 @@ def action(db, p, uid, key):
                                       FROM entry_reviews r
                                       JOIN profiles p ON p.id=r.reviewer_id
                                       ORDER BY p.first_key,p.surname_key""")
+        entry_comments = rows(db, """SELECT c.reviewer_id,c.entry_id,c.comment,
+                                       p.first_name AS reviewer_first_name,
+                                       p.surname AS reviewer_surname
+                                       FROM entry_comments c
+                                       JOIN profiles p ON p.id=c.reviewer_id
+                                       ORDER BY p.first_key,p.surname_key""")
         ballots = rows(db, """SELECT b.id,e.display_name,b.status,count(v.profile_id) AS total,
                               sum(v.choice=1) AS yes,sum(v.choice=0) AS no,
                               max(CASE WHEN v.profile_id=? THEN coalesce(v.choice,-1) END) AS mine
                               FROM ballots b JOIN entries e ON e.id=b.entry_id
                               LEFT JOIN voters v ON v.ballot_id=b.id GROUP BY b.id ORDER BY b.id DESC""", (uid,))
         return dict(uid=uid, profiles=profiles, scores=list(SCORES.items()),
-                    ratings=ratings, entry_reviews=entry_reviews, ballots=ballots,
-                    memories=memories, is_admin=is_admin,
+                    ratings=ratings, entry_reviews=entry_reviews, entry_comments=entry_comments,
+                    ballots=ballots, memories=memories, is_admin=is_admin,
                     must_change_password=must_change_password), None
     else:
         raise ValueError("Acción desconocida.")

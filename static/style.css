@@ -52,10 +52,15 @@ summary { padding: .65rem 0; cursor: pointer; font-weight: 600; }
 .entry-review { flex: 1 1 100%; }
 .entry-review > summary { padding: .35rem 0; color: #174a7e; font-size: .9rem; }
 .entry-review-content { margin: .25rem 0 .75rem; }
+.entry-review-option { border-top: 1px solid #e6d9c5; }
+.entry-review-option > summary { padding: .55rem .25rem; font-size: .95rem; }
 .entry-review-content form { margin: .5rem 0; gap: .45rem; }
 .review-list { display: grid; gap: .6rem; padding: 0; list-style: none; }
 .review-list li { display: flex; align-items: center; flex-wrap: wrap; gap: .6rem; }
 .review-score { padding: .25rem .55rem; border-radius: .4rem; background: var(--salsa-color); color: white; font-weight: 600; }
+.entry-comment-list { display: grid; gap: .5rem; padding: 0; list-style: none; }
+.entry-comment-list li { display: grid; gap: .3rem; padding: .7rem; border: 1px solid #e6d9c5; border-radius: .5rem; background: #fffdfa; }
+.entry-comment-list p { margin: 0; overflow-wrap: anywhere; }
 #message:not(:empty) { padding: .7rem .85rem; border-radius: .5rem; background: #e4f2e7; color: #24633d; }
 #message.error { background: #fbe8e4; color: #8e2c22; }
 @media (max-width: 48rem) {
