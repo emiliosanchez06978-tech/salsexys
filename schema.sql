@@ -1,5 +1,9 @@
 PRAGMA foreign_keys = ON;
 
+CREATE TABLE IF NOT EXISTS app_migrations (
+    name TEXT PRIMARY KEY
+);
+
 CREATE TABLE IF NOT EXISTS profiles (
     id INTEGER PRIMARY KEY,
     first_name TEXT NOT NULL,
@@ -15,21 +19,19 @@ CREATE TABLE IF NOT EXISTS entries (
     name_key TEXT UNIQUE NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS ratings (
+CREATE TABLE IF NOT EXISTS profile_ratings (
     profile_id INTEGER NOT NULL REFERENCES profiles(id),
-    month TEXT NOT NULL,
     entry_id INTEGER NOT NULL REFERENCES entries(id),
-    score INTEGER NOT NULL CHECK (score IN (0,1,2,3,4,5,6,7,8,9,10,20)),
-    PRIMARY KEY (profile_id, month, entry_id)
+    score INTEGER CHECK (score IS NULL OR score IN (0,1,2,3,4,5,6,7,8,9,10,20)),
+    PRIMARY KEY (profile_id, entry_id)
 );
 
-CREATE TABLE IF NOT EXISTS photos (
+CREATE TABLE IF NOT EXISTS profile_photos (
     profile_id INTEGER NOT NULL,
-    month TEXT NOT NULL,
     entry_id INTEGER NOT NULL,
     image BLOB NOT NULL,
-    PRIMARY KEY (profile_id, month, entry_id),
-    FOREIGN KEY (profile_id, month, entry_id) REFERENCES ratings ON DELETE CASCADE
+    PRIMARY KEY (profile_id, entry_id),
+    FOREIGN KEY (profile_id, entry_id) REFERENCES profile_ratings ON DELETE CASCADE
 );
 CREATE TABLE IF NOT EXISTS sessions (
     token TEXT PRIMARY KEY,

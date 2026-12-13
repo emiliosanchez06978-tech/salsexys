@@ -1,4 +1,4 @@
-"""Salsexys. Servidor WSGI y almacenamiento compartido en SQLite."""
+
 import base64
 import binascii
 import io
@@ -9,7 +9,6 @@ import secrets
 import sqlite3
 import unicodedata
 from contextlib import closing
-from datetime import datetime, timedelta, timezone
 from http.cookies import SimpleCookie
 from pathlib import Path
 from wsgiref.simple_server import make_server
@@ -19,8 +18,8 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.getenv("DATA_DIR", ROOT / "data"))
 DATA.mkdir(parents=True, exist_ok=True)
-SCORES = {20: "Atomic Sauce", 10: "Mango habanero", 9: "Mango habanero",
-          8: "Buffalo", 7: "Jerk Jamaicana", 6: "Caribbean Scotch Bonnet",
+SCORES = {20: "Atomic Spice", 10: "Mango habanero", 9: "Buffalo",
+          8: "Jerk Jamaicana", 7: "Kung pao", 6: "Caribbean Scotch Bonnet",
           5: "Tamarindo chipotle", 4: "Hot BBQ", 3: "BBQ", 2: "Ajo parmesano",
           1: "Teriyaki", 0: "Mostaza Maple"}
 
@@ -34,6 +33,37 @@ def connect():
 
 with closing(connect()) as database:
     database.executescript((ROOT / "schema.sql").read_text(encoding="utf-8"))
+    tables = {row[0] for row in database.execute(
+        "SELECT name FROM sqlite_master WHERE type='table'"
+    )}
+    migration = "persistent_profile_ratings_v1"
+    migrated = database.execute("SELECT 1 FROM app_migrations WHERE name=?", (migration,)).fetchone()
+    if not migrated:
+        if "ratings" in tables:
+            database.execute("""INSERT OR IGNORE INTO profile_ratings(profile_id,entry_id,score)
+                                SELECT profile_id,entry_id,score FROM ratings""")
+            database.execute("""UPDATE profile_ratings SET score=(
+                                    SELECT score FROM ratings
+                                    WHERE ratings.profile_id=profile_ratings.profile_id
+                                      AND ratings.entry_id=profile_ratings.entry_id
+                                    ORDER BY month DESC LIMIT 1
+                                )
+                                WHERE EXISTS (
+                                    SELECT 1 FROM ratings
+                                    WHERE ratings.profile_id=profile_ratings.profile_id
+                                      AND ratings.entry_id=profile_ratings.entry_id
+                                )""")
+        if "profile_names" in tables:
+            database.execute("""INSERT OR IGNORE INTO profile_ratings(profile_id,entry_id,score)
+                                SELECT profile_id,entry_id,NULL FROM profile_names""")
+        if "photos" in tables:
+            database.execute("""INSERT OR IGNORE INTO profile_photos(profile_id,entry_id,image)
+                                SELECT p.profile_id,p.entry_id,p.image FROM photos p
+                                WHERE p.month=(SELECT MAX(old.month) FROM photos old
+                                               WHERE old.profile_id=p.profile_id
+                                                 AND old.entry_id=p.entry_id)""")
+        database.execute("INSERT INTO app_migrations(name) VALUES (?)", (migration,))
+    database.commit()
 
 
 def rows(db, sql, args=()):
@@ -54,10 +84,6 @@ def entry(db, label):
     db.execute("INSERT OR IGNORE INTO entries(display_name,name_key) VALUES (?,?)",
                (label, label.casefold()))
     return db.execute("SELECT id FROM entries WHERE name_key=?", (label.casefold(),)).fetchone()[0]
-
-
-def month_now():
-    return datetime.now(timezone(timedelta(hours=-6))).strftime("%Y-%m")
 
 
 def photo(raw):
@@ -91,7 +117,6 @@ def resolve_ballot(db, ballot):
 
 def action(db, p, uid, key):
     op = p.get("op")
-    month = month_now()
     if op in ("lookup", "register", "login"):
         first = name(p.get("first"))
         matches = rows(db, "SELECT id,first_name,surname FROM profiles WHERE first_key=? ORDER BY id",
@@ -124,15 +149,15 @@ def action(db, p, uid, key):
         if type(score) is not int or score not in SCORES:
             raise ValueError("Elige una salsa.")
         eid = entry(db, p.get("name"))
-        db.execute("""INSERT INTO ratings VALUES (?,?,?,?)
-                      ON CONFLICT(profile_id,month,entry_id) DO UPDATE SET score=excluded.score""",
-                   (uid, month, eid, score))
+        db.execute("""INSERT INTO profile_ratings VALUES (?,?,?)
+                      ON CONFLICT(profile_id,entry_id) DO UPDATE SET score=excluded.score""",
+                   (uid, eid, score))
         if p.get("photo"):
-            db.execute("INSERT OR REPLACE INTO photos VALUES (?,?,?,?)",
-                       (uid, month, eid, photo(p["photo"])))
+            db.execute("INSERT OR REPLACE INTO profile_photos VALUES (?,?,?)",
+                       (uid, eid, photo(p["photo"])))
     elif op == "remove":
-        db.execute("DELETE FROM ratings WHERE profile_id=? AND month=? AND entry_id=?",
-                   (uid, month, p.get("id")))
+        db.execute("DELETE FROM profile_ratings WHERE profile_id=? AND entry_id=?",
+                   (uid, p.get("id")))
     elif op == "nominate":
         if db.execute("SELECT 1 FROM ballots WHERE status='Abierta'").fetchone():
             raise ValueError("Ya hay una nominación abierta. Actualiza la página.")
@@ -157,24 +182,23 @@ def action(db, p, uid, key):
             raise ValueError("Este voto ya se registró o la votación no está disponible para tu perfil.")
         resolve_ballot(db, ballot)
     elif op == "state":
-        selected = p.get("month") or month
-        if not re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", selected):
-            raise ValueError("Elige un mes válido.")
         profiles = rows(db, "SELECT id,first_name,surname FROM profiles ORDER BY first_key,surname_key")
-        ratings = rows(db, """SELECT r.*,e.display_name, ph.entry_id IS NOT NULL AS has_photo
-                              FROM ratings r JOIN entries e ON e.id=r.entry_id
-                              LEFT JOIN photos ph USING(profile_id,month,entry_id)
-                              WHERE r.month=? ORDER BY r.score DESC,e.name_key""", (selected,))
-        ranking = rows(db, """SELECT e.display_name,avg(score) AS mean,count(*) AS votes
-                              FROM ratings r JOIN entries e ON e.id=r.entry_id WHERE month=?
-                              GROUP BY e.id ORDER BY mean DESC,e.name_key""", (selected,))
+        ratings = rows(db, """SELECT r.profile_id,r.entry_id,r.score,e.display_name,
+                              p.entry_id IS NOT NULL AS has_photo
+                              FROM profile_ratings r JOIN entries e ON e.id=r.entry_id
+                              LEFT JOIN profile_photos p USING(profile_id,entry_id)
+                              ORDER BY r.score DESC,e.name_key""")
+        ranking = rows(db, """SELECT e.display_name,avg(r.score) AS mean,count(r.score) AS votes
+                              FROM profile_ratings r JOIN entries e ON e.id=r.entry_id
+                              WHERE r.score IS NOT NULL
+                              GROUP BY e.id ORDER BY mean DESC,e.name_key""")
         ballots = rows(db, """SELECT b.id,e.display_name,b.status,count(*) AS total,
                               sum(v.choice=1) AS yes,sum(v.choice=0) AS no,
                               max(CASE WHEN v.profile_id=? THEN coalesce(v.choice,-1) END) AS mine
                               FROM ballots b JOIN entries e ON e.id=b.entry_id
                               JOIN voters v ON v.ballot_id=b.id GROUP BY b.id ORDER BY b.id DESC""", (uid,))
-        return dict(uid=uid, current=month, month=selected, scores=list(SCORES.items()),
-                    profiles=profiles, ratings=ratings, ranking=ranking, ballots=ballots), None
+        return dict(uid=uid, profiles=profiles, scores=list(SCORES.items()),
+                    ratings=ratings, ranking=ranking, ballots=ballots), None
     else:
         raise ValueError("Acción desconocida.")
     return {"ok": True}, None
@@ -209,8 +233,9 @@ def app(env, start):
                         secure = "; Secure" if os.getenv("COOKIE_SECURE") == "1" else ""
                         headers.append(("Set-Cookie", f"sx={token}; Path=/; HttpOnly; SameSite=Lax{secure}"))
                     body = json.dumps(data).encode()
-                elif user and (m := re.fullmatch(r"/photo/(\d+)/(\d{4}-\d{2})/(\d+)", path)):
-                    item = db.execute("SELECT image FROM photos WHERE profile_id=? AND month=? AND entry_id=?", m.groups()).fetchone()
+                elif user and (m := re.fullmatch(r"/photo/(\d+)/(\d+)", path)):
+                    item = db.execute("""SELECT image FROM profile_photos
+                                         WHERE profile_id=? AND entry_id=?""", m.groups()).fetchone()
                     if not item:
                         raise FileNotFoundError
                     mime, body = "image/jpeg", item[0]

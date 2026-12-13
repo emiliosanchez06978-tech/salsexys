@@ -2,8 +2,8 @@
 const view = document.querySelector("#view");
 const tabs = document.querySelector("#tabs");
 const message = document.querySelector("#message");
-const pages = { mine: "Mi tabla", group: "Promedio mensual", people: "Perfiles", buldak: "Buldak" };
-let state, page = "mine", month = "", person = null, first = "";
+const pages = { mine: "Mi lista", group: "Promedio Grupal", people: "Perfiles", buldak: "Buldak" };
+let state, page = "mine", person = null, first = "";
 const esc = value => String(value).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const full = p => esc([p.first_name,p.surname].filter(Boolean).join(" "));
 
@@ -18,31 +18,31 @@ function inputName(id, label) {
 }
 function login() {
   tabs.innerHTML = "";
-  view.innerHTML = `<section><h1>Entra al grupo</h1><form id="lookup">${inputName("first","Tu nombre")}<button>Continuar</button></form></section>`;
+  view.innerHTML = `<section><h1>Pon tu nombre pa</h1><form id="lookup">${inputName("first","Tu nombre")}<button>Continuar</button></form></section>`;
 }
 function choose(matches) {
   view.innerHTML = `<section><h1>¿Eres esta persona?</h1>${matches.map(p => `<p><button data-login="${p.id}">Sí, soy ${full(p)}</button></p>`).join("")}
   <button data-new>No, crear mi perfil</button></section>`;
 }
 function table(id, editable) {
-  return state.scores.map(([score,label]) => {
+  const tier = (score, label) => {
     const list = state.ratings.filter(r => r.profile_id === id && r.score === score);
     return `<div class="tier"><h3><b>${score}</b> ${esc(label)}</h3>${list.length ? "<ul>"+list.map(r =>
-      `<li>${r.has_photo ? `<img loading="lazy" alt="Foto de ${esc(r.display_name)}" src="/photo/${id}/${state.month}/${r.entry_id}">` : ""}
-      <span>${esc(r.display_name)}</span> ${editable ? `<button class="subtle" data-remove="${r.entry_id}" aria-label="Quitar a ${esc(r.display_name)}">Quitar</button>` : ""}</li>`).join("")+"</ul>" : '<small>Sin nombres</small>'}</div>`;
-  }).join("");
-}
-function monthPicker() {
-  return `<form id="period"><label for="month">Mes de la tabla</label><input type="month" id="month" required value="${state.month}" max="${state.current}"><button>Ver mes</button></form>`;
+      `${r.has_photo ? `<li><img loading="lazy" alt="Foto de ${esc(r.display_name)}" src="/photo/${id}/${r.entry_id}">` : "<li>"}
+      <span>${esc(r.display_name)}</span> ${editable ? `<button class="subtle" data-remove="${r.entry_id}" aria-label="Quitar a ${esc(r.display_name)}">Quitar</button>` : ""}</li>`).join("")+"</ul>" : "<small>Sin nombres</small>"}</div>`;
+  };
+  const unclassified = state.ratings.filter(r => r.profile_id === id && r.score == null);
+  return (unclassified.length ? `<div class="tier"><h3>Sin clasificar</h3><ul>${unclassified.map(r =>
+    `<li><span>${esc(r.display_name)}</span> ${editable ? `<button class="subtle" data-remove="${r.entry_id}" aria-label="Quitar a ${esc(r.display_name)}">Quitar</button>` : ""}</li>`).join("")}</ul></div>` : "") +
+    state.scores.map(([score,label]) => tier(score,label)).join("");
 }
 function personal() {
-  const editable = state.current === state.month;
-  return `<h1>Mi tabla</h1>${monthPicker()}${editable ? `<details open><summary>Clasificar a una persona</summary><form id="rate">
+  return `<h1>Mi lista</h1><details open><summary>Clasificar a una persona</summary><form id="rate">
   ${inputName("name","Nombre de la persona")}<label for="score">Salsa y puntuación</label>
   <select id="score" required><option value="">Elige una salsa</option>${state.scores.map(([v,l]) => `<option value="${v}">${v} · ${esc(l)}</option>`).join("")}</select>
   <label for="photo">Foto opcional</label><input id="photo" type="file" accept="image/jpeg,image/webp,image/png">
-  <small>JPG, PNG o WebP, hasta 6 MB. Para cambiar una clasificación, vuelve a guardar el nombre.</small><button>Guardar clasificación</button></form></details>` : ""}
-  ${table(state.uid,editable)}`;
+  <small>La clasificación se acumula en tu lista. Si repites un nombre, se actualiza.</small>
+  <button>Guardar clasificación</button></form></details>${table(state.uid,true)}`;
 }
 function voting() {
   const holder = state.ballots.find(b => b.status === "Aprobada");
@@ -61,16 +61,16 @@ function render() {
   tabs.innerHTML = Object.entries(pages).map(([k,l])=>`<button class="tab" data-page="${k}" aria-pressed="${k===page}">${l}</button>`).join("") + '<button class="subtle" data-logout>Salir</button>';
   let content;
   if (page==="mine") content=personal();
-  if (page==="group") content=`<h1>Promedio mensual</h1>${monthPicker()}<p>Cada persona clasificada recibe el promedio de quienes la calificaron ese mes.</p>`+
-    (state.ranking.length ? '<ol>'+state.ranking.map(r=>`<li><strong>${esc(r.display_name)}</strong> · ${r.mean.toLocaleString("es-MX",{maximumFractionDigits:2})} puntos · ${r.votes} calif.</li>`).join("")+'</ol>' : "Todavía no hay clasificaciones este mes.");
+  if (page==="group") content=`<h1>Promedio del grupo</h1><p>Promedio de las clasificaciones acumuladas, sin reiniciarse por mes.</p>`+
+    (state.ranking.length ? '<ol>'+state.ranking.map(r=>`<li><strong>${esc(r.display_name)}</strong> · ${r.mean.toLocaleString("es-MX",{maximumFractionDigits:2})} puntos · ${r.votes} calif.</li>`).join("")+'</ol>' : "Todavía no hay clasificaciones.");
   if (page==="people") {
     const member=state.profiles.find(p=>p.id===person) || me;
-    content=`<h1>Perfiles</h1><label for="profile">Ver la tabla de</label><select id="profile">${state.profiles.map(p=>`<option value="${p.id}" ${p.id===member.id?"selected":""}>${full(p)}</option>`).join("")}</select>${monthPicker()}<h2>${full(member)}</h2>${table(member.id,false)}`;
+    content=`<h1>Perfiles</h1><label for="profile">Ver la lista de</label><select id="profile">${state.profiles.map(p=>`<option value="${p.id}" ${p.id===member.id?"selected":""}>${full(p)}</option>`).join("")}</select><h2>${full(member)}</h2>${table(member.id,false)}`;
   }
   if (page==="buldak") content=voting();
   view.innerHTML=`<section><small>Perfil · ${full(me)}</small>${content}</section>`;
 }
-async function refresh() { state=await api({op:"state",month}); render(); }
+async function refresh() { state=await api({op:"state"}); render(); }
 async function run(fn) {
   if (document.body.getAttribute("aria-busy")==="true") return;
   document.body.setAttribute("aria-busy","true");
@@ -96,13 +96,11 @@ view.addEventListener("submit", e=>{
       const result=await api({op:"lookup",first});
       if(result.matches) {choose(result.matches); return;}
     } else if(f.id==="register") await api({op:"register",first,surname:f.elements.surname.value});
-    else if(f.id==="period") month=f.querySelector("#month").value;
-    else if(f.id==="nominate") await api({op:"nominate",name:f.querySelector("#name").value});
     else if(f.id==="rate") {
       const file=f.querySelector("#photo").files[0];
       await api({op:"rate",name:f.querySelector("#name").value,score:Number(f.querySelector("#score").value),photo:file ? await fileData(file) : null});
       message.textContent="Clasificación guardada.";
-    }
+    } else if(f.id==="nominate") await api({op:"nominate",name:f.querySelector("#name").value});
     await refresh();
   });
 });
@@ -114,8 +112,8 @@ document.addEventListener("click", e=>{
     if("new" in d) {view.innerHTML=`<section><h1>Crear perfil de ${esc(first)}</h1><form id="register">${inputName("surname","Tu apellido")}<button>Crear perfil</button></form></section>`;return;}
     if(d.page) page=d.page;
     if(d.login) await api({op:"login",first,id:Number(d.login)});
-    if("logout" in d) {await api({op:"logout"}); page="mine";month="";person=null;}
-    if(d.remove && confirm("¿Quitar esta clasificación y su foto de tu tabla del mes?")) await api({op:"remove",id:Number(d.remove)});
+    if("logout" in d) {await api({op:"logout"}); page="mine";person=null;}
+    if(d.remove && confirm("¿Quitar esta Salsita rica  y su foto de tu lista?")) await api({op:"remove",id:Number(d.remove)});
     if("vote" in d) await api({op:"vote",id:Number(d.id),choice:Number(d.vote)});
     await refresh();
   });
