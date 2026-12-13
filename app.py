@@ -360,17 +360,35 @@ def action(db, p, uid, key):
                        (uid, eid, photo(p["photo"])))
     elif op == "entry_review":
         entry_id = p.get("entry_id")
+        source_profile_id = p.get("source_profile_id", uid)
         score = p.get("score")
         if type(entry_id) is not int or entry_id <= 0:
             raise ValueError("Elige una persona válida.")
         if not db.execute("SELECT 1 FROM entries WHERE id=?", (entry_id,)).fetchone():
             raise ValueError("No se encontró esa persona clasificada.")
+        if type(source_profile_id) is not int or source_profile_id <= 0:
+            raise ValueError("Elige un perfil de origen válido.")
         if type(score) is not int or score not in SCORES:
             raise ValueError("Elige una salsa.")
+        source = db.execute("""SELECT p.image FROM profile_ratings r
+                               LEFT JOIN profile_photos p USING(profile_id,entry_id)
+                               WHERE r.profile_id=? AND r.entry_id=?""",
+                            (source_profile_id, entry_id)).fetchone()
+        if not source:
+            raise ValueError("Esta persona ya no aparece en ese perfil.")
         db.execute("""INSERT INTO entry_reviews(reviewer_id,entry_id,score)
                       VALUES (?,?,?)
                       ON CONFLICT(reviewer_id,entry_id) DO UPDATE SET score=excluded.score""",
                    (uid, entry_id, score))
+        synced_to_list = source_profile_id != uid
+        db.execute("""INSERT INTO profile_ratings(profile_id,entry_id,score)
+                      VALUES (?,?,?)
+                      ON CONFLICT(profile_id,entry_id) DO UPDATE SET score=excluded.score""",
+                   (uid, entry_id, score))
+        if synced_to_list and source["image"] is not None:
+            db.execute("INSERT OR REPLACE INTO profile_photos VALUES (?,?,?)",
+                       (uid, entry_id, source["image"]))
+        return {"ok": True, "synced_to_list": synced_to_list}, None
     elif op == "entry_comment":
         entry_id = p.get("entry_id")
         if type(entry_id) is not int or entry_id <= 0:

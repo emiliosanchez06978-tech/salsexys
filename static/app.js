@@ -52,7 +52,7 @@ function profileMenu(me) {
   <details class="profile-password"><summary>Cambiar contraseña</summary>${passwordChangeForm(false)}</details>
   <button type="button" class="subtle" data-logout>Salir</button></div></details>`;
 }
-function entryReviews(item) {
+function entryReviews(item, sourceProfileId) {
   const reviews = state.entry_reviews.filter(review => review.entry_id === item.entry_id);
   const mine = reviews.find(review => review.reviewer_id === state.uid);
   const comments = state.entry_comments.filter(comment => comment.entry_id === item.entry_id);
@@ -71,7 +71,7 @@ function entryReviews(item) {
     <div class="entry-review-content">
       <details class="entry-review-option entry-rating-section">
         <summary>Calificar con una salsa (${reviews.length})</summary>
-        <form data-entry-review data-entry="${item.entry_id}">
+        <form data-entry-review data-entry="${item.entry_id}" data-source-profile="${sourceProfileId}">
           <label>Tu calificación con una salsa</label>
           <select name="score" required><option value="">Elige una salsa</option>${state.scores.map(([score,label]) =>
             `<option value="${score}" ${mine && mine.score === score ? "selected" : ""}>${score} · ${esc(label)}</option>`).join("")}</select>
@@ -101,11 +101,11 @@ function table(id, editable) {
     const list = state.ratings.filter(r => r.profile_id === id && r.score === score);
     return `<div class="tier" style="--salsa-color:${salsaColor(score)}"><h3><b>${score}</b> ${esc(label)}</h3>${list.length ? "<ul>"+list.map(r =>
       `${r.has_photo ? `<li><img loading="lazy" alt="Foto de ${esc(r.display_name)}" src="/photo/${id}/${r.entry_id}">` : "<li>"}
-      <span>${esc(r.display_name)}</span> ${entryReviews(r)} ${socialLink(r)} ${canChange ? `<button type="button" class="subtle" data-edit-rating="${esc(r.display_name)}" data-score="${score}">Cambiar salsa</button>` : ""} ${editable ? `<button type="button" class="subtle" data-remove="${r.entry_id}" data-profile="${id}" aria-label="Quitar a ${esc(r.display_name)}">Quitar</button>` : ""}</li>`).join("")+"</ul>" : "<small>Sin nombres</small>"}</div>`;
+      <span>${esc(r.display_name)}</span> ${entryReviews(r,id)} ${socialLink(r)} ${canChange ? `<button type="button" class="subtle" data-edit-rating="${esc(r.display_name)}" data-score="${score}">Cambiar salsa</button>` : ""} ${editable ? `<button type="button" class="subtle" data-remove="${r.entry_id}" data-profile="${id}" aria-label="Quitar a ${esc(r.display_name)}">Quitar</button>` : ""}</li>`).join("")+"</ul>" : "<small>Sin nombres</small>"}</div>`;
   };
   const unclassified = state.ratings.filter(r => r.profile_id === id && r.score == null);
   return (unclassified.length ? `<div class="tier"><h3>Sin clasificar</h3><ul>${unclassified.map(r =>
-    `<li><span>${esc(r.display_name)}</span> ${entryReviews(r)} ${socialLink(r)} ${editable ? `<button type="button" class="subtle" data-remove="${r.entry_id}" data-profile="${id}" aria-label="Quitar a ${esc(r.display_name)}">Quitar</button>` : ""}</li>`).join("")}</ul></div>` : "") +
+    `<li><span>${esc(r.display_name)}</span> ${entryReviews(r,id)} ${socialLink(r)} ${editable ? `<button type="button" class="subtle" data-remove="${r.entry_id}" data-profile="${id}" aria-label="Quitar a ${esc(r.display_name)}">Quitar</button>` : ""}</li>`).join("")}</ul></div>` : "") +
     state.scores.map(([score,label]) => tier(score,label)).join("");
 }
 function personal() {
@@ -252,12 +252,15 @@ document.addEventListener("submit", e=>{
     }
     else if(f.matches("form[data-entry-review]")) {
       const entryId = Number(f.dataset.entry);
-      await api({op:"entry_review",entry_id:entryId,score:Number(f.querySelector('[name="score"]').value)});
+      const result = await api({op:"entry_review",entry_id:entryId,
+        source_profile_id:Number(f.dataset.sourceProfile),score:Number(f.querySelector('[name="score"]').value)});
       await refresh();
       const details = view.querySelector(`[data-entry-review-id="${entryId}"]`);
       details.open = true;
       details.querySelector(".entry-rating-section").open = true;
-      details.querySelector(".entry-review-status").textContent="Calificación guardada.";
+      details.querySelector(".entry-review-status").textContent = result.synced_to_list
+        ? "Calificación guardada y añadida a tu lista."
+        : "Calificación guardada.";
       return;
     }
     else if(f.matches("form[data-entry-comment]")) {
