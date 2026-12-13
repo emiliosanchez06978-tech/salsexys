@@ -49,6 +49,11 @@ summary { padding: .65rem 0; cursor: pointer; font-weight: 600; }
 .profile-password { border-top: 1px solid #e6d9c5; border-bottom: 1px solid #e6d9c5; }
 .save-status, .inline-status { color: #24633d; font-size: .9rem; }
 .save-status:not(:empty), .inline-status:not(:empty) { padding: .65rem .8rem; border-radius: .5rem; background: #e4f2e7; }
+.profile-reviews { margin: 1.5rem 0; padding: 1rem 0; border-top: 1px solid #e6d9c5; }
+.profile-reviews h3 { margin-top: 0; }
+.review-list { display: grid; gap: .6rem; padding: 0; list-style: none; }
+.review-list li { display: flex; align-items: center; flex-wrap: wrap; gap: .6rem; }
+.review-score { padding: .25rem .55rem; border-radius: .4rem; background: var(--salsa-color); color: white; font-weight: 600; }
 #message:not(:empty) { padding: .7rem .85rem; border-radius: .5rem; background: #e4f2e7; color: #24633d; }
 #message.error { background: #fbe8e4; color: #8e2c22; }
 @media (max-width: 48rem) {

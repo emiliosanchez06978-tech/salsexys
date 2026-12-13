@@ -7,6 +7,7 @@ const pages = { mine: "Mi lista", hall: "Hall of Fame", people: "Perfiles", memo
 let state, page = "mine", person = null, first = "", candidates = [];
 const esc = value => String(value).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const full = p => esc([p.first_name,p.surname].filter(Boolean).join(" "));
+const salsaColor = score => `hsl(${Math.round(35 - score * 1.75)} 72% 38%)`;
 
 async function api(data) {
   const response = await fetch("/api", {method:"POST", headers:{"Content-Type":"application/json","X-Salsexys":"1"},body:JSON.stringify(data)});
@@ -55,8 +56,7 @@ function table(id, editable) {
   const canChange = id === state.uid;
   const tier = (score, label) => {
     const list = state.ratings.filter(r => r.profile_id === id && r.score === score);
-    const hue = Math.round(35 - score * 1.75);
-    return `<div class="tier" style="--salsa-color:hsl(${hue} 72% 38%)"><h3><b>${score}</b> ${esc(label)}</h3>${list.length ? "<ul>"+list.map(r =>
+    return `<div class="tier" style="--salsa-color:${salsaColor(score)}"><h3><b>${score}</b> ${esc(label)}</h3>${list.length ? "<ul>"+list.map(r =>
       `${r.has_photo ? `<li><img loading="lazy" alt="Foto de ${esc(r.display_name)}" src="/photo/${id}/${r.entry_id}">` : "<li>"}
       <span>${esc(r.display_name)}</span> ${socialLink(r)} ${canChange ? `<button type="button" class="subtle" data-edit-rating="${esc(r.display_name)}" data-score="${score}">Cambiar salsa</button>` : ""} ${editable ? `<button type="button" class="subtle" data-remove="${r.entry_id}" data-profile="${id}" aria-label="Quitar a ${esc(r.display_name)}">Quitar</button>` : ""}</li>`).join("")+"</ul>" : "<small>Sin nombres</small>"}</div>`;
   };
@@ -64,6 +64,25 @@ function table(id, editable) {
   return (unclassified.length ? `<div class="tier"><h3>Sin clasificar</h3><ul>${unclassified.map(r =>
     `<li><span>${esc(r.display_name)}</span> ${socialLink(r)} ${editable ? `<button type="button" class="subtle" data-remove="${r.entry_id}" data-profile="${id}" aria-label="Quitar a ${esc(r.display_name)}">Quitar</button>` : ""}</li>`).join("")}</ul></div>` : "") +
     state.scores.map(([score,label]) => tier(score,label)).join("");
+}
+function profileReviews(member) {
+  const reviews = state.profile_reviews.filter(review => review.subject_id === member.id);
+  const mine = reviews.find(review => review.reviewer_id === state.uid);
+  const form = member.id === state.uid ? "" : `<form id="profile-review" data-profile="${member.id}">
+    <label for="review-score">Califica a ${full(member)} con una salsa</label>
+    <select id="review-score" required><option value="">Elige una salsa</option>${state.scores.map(([score,label]) =>
+      `<option value="${score}" ${mine && mine.score === score ? "selected" : ""}>${score} · ${esc(label)}</option>`).join("")}</select>
+    <small>Puedes cambiar tu calificación. Los votos individuales son visibles para todos.</small>
+    <button>${mine ? "Actualizar calificación" : "Calificar perfil"}</button>
+    <span id="review-status" class="save-status" role="status" aria-live="polite"></span>
+  </form>`;
+  const list = reviews.map(review => {
+    const sauce = state.scores.find(([score]) => score === review.score);
+    const reviewer = esc([review.reviewer_first_name,review.reviewer_surname].filter(Boolean).join(" "));
+    return `<li><strong>${reviewer}</strong><span class="review-score" style="--salsa-color:${salsaColor(review.score)}">${review.score} · ${esc(sauce[1])}</span></li>`;
+  }).join("");
+  return `<div class="profile-reviews"><h3>Calificaciones de la comunidad</h3>${form}
+    ${list ? `<ul class="review-list">${list}</ul>` : "<p>Aún no hay calificaciones.</p>"}</div>`;
 }
 function personal() {
   return `<h1>Mi lista</h1><h2>Clasificar a una persona</h2><form id="rate">
@@ -126,7 +145,7 @@ function render() {
   if (page==="people") {
     const member=state.profiles.find(p=>p.id===person) || me;
     const editable = member.id===state.uid || state.is_admin;
-    content=`<h1>Perfiles</h1><label for="profile">Ver la lista de</label><select id="profile">${state.profiles.map(p=>`<option value="${p.id}" ${p.id===member.id?"selected":""}>${full(p)}</option>`).join("")}</select><h2>${full(member)}</h2>${table(member.id,editable)}
+    content=`<h1>Perfiles</h1><label for="profile">Ver la lista de</label><select id="profile">${state.profiles.map(p=>`<option value="${p.id}" ${p.id===member.id?"selected":""}>${full(p)}</option>`).join("")}</select><h2>${full(member)}</h2>${profileReviews(member)}${table(member.id,editable)}
     ${state.is_admin && member.id!==state.uid ? `<button type="button" class="subtle" data-admin-delete-profile="${member.id}">Borrar perfil y sus datos</button>` : ""}`;
   }
   if (page==="buldak") content=voting();
@@ -171,6 +190,13 @@ document.addEventListener("submit", e=>{
       await api({op:"profile",first:f.elements.first.value,surname:f.elements.surname.value});
       await refresh();
       account.querySelector("#profile-status").textContent="Perfil actualizado.";
+      return;
+    }
+    else if(f.id==="profile-review") {
+      await api({op:"profile_review",profile_id:Number(f.dataset.profile),
+        score:Number(f.querySelector("#review-score").value)});
+      await refresh();
+      view.querySelector("#review-status").textContent="Calificación guardada.";
       return;
     }
     else if(f.id==="rate") {
