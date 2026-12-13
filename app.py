@@ -24,7 +24,7 @@ DATA.mkdir(parents=True, exist_ok=True)
 SCORES = {20: "Atomic Spice", 10: "Mango habanero", 9: "Buffalo",
           8: "Jerk Jamaicana", 7: "Kung pao", 6: "Caribbean Scotch Bonnet",
           5: "Tamarindo chipotle", 4: "Hot BBQ", 3: "BBQ", 2: "Ajo parmesano",
-          1: "Teriyaki", 0: "Mostaza Maple"}
+          1: "Teriyaki", 0: "Torta"}
 TEMP_PASSWORD = "1234"
 ADMIN_PROFILE_NAME = "Upcountrylist"
 PASSWORD_ITERATIONS = 600_000
