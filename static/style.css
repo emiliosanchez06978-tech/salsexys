@@ -66,6 +66,8 @@ summary { padding: .65rem 0; cursor: pointer; font-weight: 600; }
 .top-head { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem .8rem; }
 .top-rank { display: inline-grid; place-items: center; min-width: 2.2rem; height: 2.2rem; border-radius: 50%; background: #B63A2B; color: white; font-weight: 700; }
 .top-mean { font-weight: 700; }
+.top-photo { width: 72px; height: 72px; object-fit: cover; border-radius: .6rem; }
+.top-vote input[type="file"] { width: auto; max-width: 100%; }
 .top-vote { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; margin: .6rem 0 0; max-width: none; }
 .top-vote select { width: auto; }
 .top-pending { padding: .6rem .8rem; border-radius: .5rem; background: #fff1cc; }

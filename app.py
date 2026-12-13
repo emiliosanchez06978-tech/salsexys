@@ -413,6 +413,22 @@ def action(db, p, uid, key):
         db.execute("""INSERT INTO top_votes(top_id,voter_id,score) VALUES (?,?,?)
                       ON CONFLICT(top_id,voter_id) DO UPDATE SET score=excluded.score""",
                    (top_id, uid, score))
+        if op == "top_add" and p.get("photo"):
+            image = photo(p["photo"])
+            owner = db.execute("SELECT added_by FROM top_entries WHERE id=?", (top_id,)).fetchone()[0]
+            has_photo = db.execute("SELECT 1 FROM top_photos WHERE top_id=?", (top_id,)).fetchone()
+            if not has_photo or owner == uid or is_admin:
+                db.execute("INSERT OR REPLACE INTO top_photos(top_id,image) VALUES (?,?)", (top_id, image))
+    elif op == "top_photo":
+        top_id = p.get("id")
+        row = db.execute("SELECT added_by FROM top_entries WHERE id=?", (top_id,)).fetchone() \
+            if type(top_id) is int else None
+        if not row:
+            raise ValueError("No se encontró esa persona en el top.")
+        if row[0] != uid and not is_admin:
+            raise ValueError("Solo quien agregó a esta persona o el administrador pueden cambiar su foto.")
+        db.execute("INSERT OR REPLACE INTO top_photos(top_id,image) VALUES (?,?)",
+                   (top_id, photo(p.get("photo"))))
     elif op == "admin_delete_top":
         if not is_admin:
             raise ValueError("Solo el administrador puede quitar personas del top.")
@@ -420,6 +436,7 @@ def action(db, p, uid, key):
         if type(top_id) is not int or top_id <= 0:
             raise ValueError("Elige una persona válida.")
         db.execute("DELETE FROM top_votes WHERE top_id=?", (top_id,))
+        db.execute("DELETE FROM top_photos WHERE top_id=?", (top_id,))
         if not db.execute("DELETE FROM top_entries WHERE id=?", (top_id,)).rowcount:
             raise ValueError("No se encontró esa persona en el top.")
     elif op == "admin_delete_ballot":
@@ -478,7 +495,8 @@ def action(db, p, uid, key):
                                        FROM entry_comments c
                                        JOIN profiles p ON p.id=c.reviewer_id
                                        ORDER BY p.first_key,p.surname_key""")
-        tops = rows(db, """SELECT t.id,t.category,e.display_name,
+        tops = rows(db, """SELECT t.id,t.category,t.added_by,e.display_name,
+                           EXISTS(SELECT 1 FROM top_photos ph WHERE ph.top_id=t.id) AS has_photo,
                            avg(v.score) AS mean,count(v.score) AS votes,
                            max(CASE WHEN v.voter_id=? THEN v.score END) AS mine
                            FROM top_entries t JOIN entries e ON e.id=t.entry_id
@@ -531,6 +549,11 @@ def app(env, start):
                 elif user and (m := re.fullmatch(r"/photo/(\d+)/(\d+)", path)):
                     item = db.execute("""SELECT image FROM profile_photos
                                          WHERE profile_id=? AND entry_id=?""", m.groups()).fetchone()
+                    if not item:
+                        raise FileNotFoundError
+                    mime, body = "image/jpeg", item[0]
+                elif user and (m := re.fullmatch(r"/top-photo/(\d+)", path)):
+                    item = db.execute("SELECT image FROM top_photos WHERE top_id=?", m.groups()).fetchone()
                     if not item:
                         raise FileNotFoundError
                     mime, body = "image/jpeg", item[0]

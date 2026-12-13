@@ -90,3 +90,8 @@ CREATE TABLE IF NOT EXISTS top_votes (
     score INTEGER NOT NULL CHECK (score BETWEEN 1 AND 10),
     PRIMARY KEY (top_id, voter_id)
 );
+
+CREATE TABLE IF NOT EXISTS top_photos (
+    top_id INTEGER PRIMARY KEY REFERENCES top_entries(id),
+    image BLOB NOT NULL
+);

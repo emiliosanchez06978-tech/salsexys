@@ -148,6 +148,7 @@ function topPage(category, title) {
   const pending = list.filter(t => t.mine == null).length;
   const items = list.map((t, i) => `<li class="top-item">
     <div class="top-head"><span class="top-rank">${t.mean == null ? "–" : i + 1}</span>
+      ${t.has_photo ? `<img class="top-photo" loading="lazy" alt="Foto de ${esc(t.display_name)}" src="/top-photo/${t.id}">` : ""}
       <strong>${esc(t.display_name)}</strong>
       <span class="top-mean">${t.mean == null ? "Sin votos" : t.mean.toLocaleString("es-MX",{maximumFractionDigits:2}) + " / 10"}</span>
       <small>${t.votes} de ${total} votos</small></div>
@@ -156,11 +157,16 @@ function topPage(category, title) {
       <select id="top-score-${t.id}" name="score" required><option value="">Elige</option>${numberOptions(t.mine)}</select>
       <button>${t.mine == null ? "Votar" : "Cambiar voto"}</button>
       ${state.is_admin ? `<button type="button" class="subtle" data-admin-delete-top="${t.id}">Quitar del top</button>` : ""}
-    </form></li>`).join("");
+    </form>
+    ${t.added_by === state.uid || state.is_admin ? `<form class="top-vote" data-top-photo="${t.id}">
+      <label for="top-photo-${t.id}">${t.has_photo ? "Cambiar foto" : "Agregar foto"}</label>
+      <input id="top-photo-${t.id}" type="file" accept="image/jpeg,image/webp,image/png" required>
+      <button class="subtle">Subir foto</button></form>` : ""}</li>`).join("");
   return `<h1>${title}</h1><p>Todos votan del 1 al 10 y el lugar se decide por el promedio de todos los votos.</p>
   ${pending ? `<p class="top-pending">Te faltan ${pending} por votar.</p>` : ""}
   <details><summary>Agregar a alguien a ${title}</summary>
   <form id="top-add" data-category="${category}">${inputName("name","Nombre de la persona")}
+  <label for="top-add-photo">Foto (opcional)</label><input id="top-add-photo" type="file" accept="image/jpeg,image/webp,image/png">
   <label for="top-add-score">Tu número</label><select id="top-add-score" required><option value="">Elige</option>${numberOptions(null)}</select>
   <small>Si ya está en el top, solo se guarda tu voto.</small><button>Agregar y votar</button></form></details>
   ${items ? `<ol class="top-list">${items}</ol>` : "<p>Todavía no hay nadie en este top.</p>"}`;
@@ -275,8 +281,12 @@ document.addEventListener("submit", e=>{
       await api({op:"memory_add",photo:await fileData(file),caption:f.querySelector("#memory-caption").value});
       message.textContent="Hazaña memorable compartida.";
     } else if(f.id==="top-add") {
-      await api({op:"top_add",category:f.dataset.category,name:f.querySelector("#name").value,score:Number(f.querySelector("#top-add-score").value)});
+      const file=f.querySelector("#top-add-photo").files[0];
+      await api({op:"top_add",category:f.dataset.category,name:f.querySelector("#name").value,score:Number(f.querySelector("#top-add-score").value),photo:file ? await fileData(file) : null});
       message.textContent="Persona agregada y voto guardado.";
+    } else if(f.matches("form[data-top-photo]")) {
+      await api({op:"top_photo",id:Number(f.dataset.topPhoto),photo:await fileData(f.querySelector('input[type="file"]').files[0])});
+      message.textContent="Foto guardada.";
     } else if(f.matches("form[data-top-vote]")) {
       await api({op:"top_vote",id:Number(f.dataset.topVote),score:Number(f.querySelector('[name="score"]').value)});
       message.textContent="Voto guardado.";
