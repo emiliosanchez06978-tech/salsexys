@@ -16,6 +16,10 @@ async function api(data) {
 function inputName(id, label) {
   return `<label for="${id}">${label}</label><input id="${id}" name="${id}" maxlength="80" required>`;
 }
+function socialField(value="") {
+  return `<label for="social-url">Enlace de Instagram o TikTok (opcional)</label>
+  <input id="social-url" type="url" maxlength="500" placeholder="https://www.instagram.com/usuario" value="${esc(value)}">`;
+}
 function login() {
   tabs.innerHTML = "";
   view.innerHTML = `<section><h1>Pon tu nombre pa</h1><form id="lookup">${inputName("first","Tu nombre")}<button>Continuar</button></form></section>`;
@@ -37,7 +41,12 @@ function table(id, editable) {
     state.scores.map(([score,label]) => tier(score,label)).join("");
 }
 function personal() {
-  return `<h1>Mi lista</h1><details open><summary>Clasificar a una persona</summary><form id="rate">
+  const me = state.profiles.find(p=>p.id===state.uid);
+  return `<h1>Mi lista</h1><details open><summary>Editar nombre y enlace de Instagram/TikTok</summary><form id="profile-edit">
+  <label for="profile-first">Nombre</label><input id="profile-first" name="first" maxlength="80" required value="${esc(me.first_name)}">
+  <label for="profile-surname">Apellido</label><input id="profile-surname" name="surname" maxlength="80" value="${esc(me.surname)}">
+  ${socialField(me.social_url)}<small>El nombre y el enlace serán visibles para el grupo.</small>
+  <button>Guardar perfil</button></form></details><details open><summary>Clasificar a una persona</summary><form id="rate">
   ${inputName("name","Nombre de la persona")}<label for="score">Salsa y puntuación</label>
   <select id="score" required><option value="">Elige una salsa</option>${state.scores.map(([v,l]) => `<option value="${v}">${v} · ${esc(l)}</option>`).join("")}</select>
   <label for="photo">Foto opcional</label><input id="photo" type="file" accept="image/jpeg,image/webp,image/png">
@@ -65,7 +74,9 @@ function render() {
     (state.ranking.length ? '<ol>'+state.ranking.map(r=>`<li><strong>${esc(r.display_name)}</strong> · ${r.mean.toLocaleString("es-MX",{maximumFractionDigits:2})} puntos · ${r.votes} calif.</li>`).join("")+'</ol>' : "Todavía no hay clasificaciones.");
   if (page==="people") {
     const member=state.profiles.find(p=>p.id===person) || me;
-    content=`<h1>Perfiles</h1><label for="profile">Ver la lista de</label><select id="profile">${state.profiles.map(p=>`<option value="${p.id}" ${p.id===member.id?"selected":""}>${full(p)}</option>`).join("")}</select><h2>${full(member)}</h2>${table(member.id,false)}`;
+    content=`<h1>Perfiles</h1><label for="profile">Ver la lista de</label><select id="profile">${state.profiles.map(p=>`<option value="${p.id}" ${p.id===member.id?"selected":""}>${full(p)}</option>`).join("")}</select><h2>${full(member)}</h2>
+    ${member.social_url ? `<p><a href="${esc(member.social_url)}" target="_blank" rel="noopener noreferrer">Ver perfil en Instagram o TikTok</a></p>` : ""}
+    ${table(member.id,false)}`;
   }
   if (page==="buldak") content=voting();
   view.innerHTML=`<section><small>Perfil · ${full(me)}</small>${content}</section>`;
@@ -95,7 +106,11 @@ view.addEventListener("submit", e=>{
       first=f.elements.first.value;
       const result=await api({op:"lookup",first});
       if(result.matches) {choose(result.matches); return;}
-    } else if(f.id==="register") await api({op:"register",first,surname:f.elements.surname.value});
+    } else if(f.id==="register") await api({op:"register",first,surname:f.elements.surname.value,social_url:f.querySelector("#social-url").value});
+    else if(f.id==="profile-edit") {
+      await api({op:"profile",first:f.elements.first.value,surname:f.elements.surname.value,social_url:f.querySelector("#social-url").value});
+      message.textContent="Perfil actualizado.";
+    }
     else if(f.id==="rate") {
       const file=f.querySelector("#photo").files[0];
       await api({op:"rate",name:f.querySelector("#name").value,score:Number(f.querySelector("#score").value),photo:file ? await fileData(file) : null});
@@ -109,7 +124,7 @@ document.addEventListener("click", e=>{
   if(!b) return;
   run(async()=>{
     const d=b.dataset;
-    if("new" in d) {view.innerHTML=`<section><h1>Crear perfil de ${esc(first)}</h1><form id="register">${inputName("surname","Tu apellido")}<button>Crear perfil</button></form></section>`;return;}
+    if("new" in d) {view.innerHTML=`<section><h1>Crear perfil de ${esc(first)}</h1><form id="register">${inputName("surname","Tu apellido")}${socialField()}<button>Crear perfil</button></form></section>`;return;}
     if(d.page) page=d.page;
     if(d.login) await api({op:"login",first,id:Number(d.login)});
     if("logout" in d) {await api({op:"logout"}); page="mine";person=null;}

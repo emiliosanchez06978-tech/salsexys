@@ -11,6 +11,7 @@ import unicodedata
 from contextlib import closing
 from http.cookies import SimpleCookie
 from pathlib import Path
+from urllib.parse import urlsplit
 from wsgiref.simple_server import make_server
 
 from PIL import Image, ImageOps, UnidentifiedImageError
@@ -63,6 +64,13 @@ with closing(connect()) as database:
                                                WHERE old.profile_id=p.profile_id
                                                  AND old.entry_id=p.entry_id)""")
         database.execute("INSERT INTO app_migrations(name) VALUES (?)", (migration,))
+    social_migration = "profile_social_url_v1"
+    if not database.execute("SELECT 1 FROM app_migrations WHERE name=?",
+                            (social_migration,)).fetchone():
+        profile_columns = {row[1] for row in database.execute("PRAGMA table_info(profiles)")}
+        if "social_url" not in profile_columns:
+            database.execute("ALTER TABLE profiles ADD COLUMN social_url TEXT NOT NULL DEFAULT ''")
+        database.execute("INSERT INTO app_migrations(name) VALUES (?)", (social_migration,))
     database.commit()
 
 
@@ -76,6 +84,30 @@ def name(value):
     value = " ".join(unicodedata.normalize("NFC", value).split())
     if not 1 <= len(value) <= 80:
         raise ValueError("Usa entre 1 y 80 caracteres.")
+    return value
+
+
+def social_url(value):
+    if not isinstance(value, str):
+        raise ValueError("Agrega un enlace válido de Instagram o TikTok.")
+    value = value.strip()
+    if not value:
+        return ""
+    try:
+        parsed = urlsplit(value)
+        valid = (
+            parsed.scheme == "https"
+            and parsed.hostname in {"instagram.com", "www.instagram.com", "tiktok.com", "www.tiktok.com"}
+            and parsed.username is None
+            and parsed.password is None
+            and parsed.port is None
+            and parsed.path not in ("", "/")
+            and not any(char.isspace() for char in value)
+        )
+    except ValueError:
+        valid = False
+    if not valid:
+        raise ValueError("Usa el enlace HTTPS de un perfil de Instagram o TikTok.")
     return value
 
 
@@ -132,8 +164,10 @@ def action(db, p, uid, key):
             surname = name(p.get("surname")) if matches else ""
             if any(r["surname"].casefold() == surname.casefold() for r in matches):
                 raise ValueError("Ya existe ese nombre completo. Agrega tu segundo apellido.")
-            uid = db.execute("""INSERT INTO profiles(first_name,first_key,surname,surname_key)
-                                VALUES (?,?,?,?)""", (first, first.casefold(), surname, surname.casefold())).lastrowid
+            link = social_url(p.get("social_url", "")) if op == "register" else ""
+            uid = db.execute("""INSERT INTO profiles(first_name,first_key,surname,surname_key,social_url)
+                                VALUES (?,?,?,?,?)""",
+                             (first, first.casefold(), surname, surname.casefold(), link)).lastrowid
         token = secrets.token_urlsafe(32)
         db.execute("INSERT INTO sessions VALUES (?,?)", (token, uid))
         return {"ok": True}, token
@@ -158,6 +192,21 @@ def action(db, p, uid, key):
     elif op == "remove":
         db.execute("DELETE FROM profile_ratings WHERE profile_id=? AND entry_id=?",
                    (uid, p.get("id")))
+    elif op == "profile":
+        first = name(p.get("first"))
+        raw_surname = p.get("surname", "")
+        if not isinstance(raw_surname, str):
+            raise ValueError("Escribe un apellido válido.")
+        surname = name(raw_surname) if raw_surname.strip() else ""
+        if db.execute("""SELECT 1 FROM profiles
+                         WHERE first_key=? AND surname_key=? AND id<>?""",
+                      (first.casefold(), surname.casefold(), uid)).fetchone():
+            raise ValueError("Ya existe ese nombre completo. Agrega tu segundo apellido.")
+        db.execute("""UPDATE profiles
+                      SET first_name=?,first_key=?,surname=?,surname_key=?,social_url=?
+                      WHERE id=?""",
+                   (first, first.casefold(), surname, surname.casefold(),
+                    social_url(p.get("social_url", "")), uid))
     elif op == "nominate":
         if db.execute("SELECT 1 FROM ballots WHERE status='Abierta'").fetchone():
             raise ValueError("Ya hay una nominación abierta. Actualiza la página.")
@@ -182,7 +231,7 @@ def action(db, p, uid, key):
             raise ValueError("Este voto ya se registró o la votación no está disponible para tu perfil.")
         resolve_ballot(db, ballot)
     elif op == "state":
-        profiles = rows(db, "SELECT id,first_name,surname FROM profiles ORDER BY first_key,surname_key")
+        profiles = rows(db, "SELECT id,first_name,surname,social_url FROM profiles ORDER BY first_key,surname_key")
         ratings = rows(db, """SELECT r.profile_id,r.entry_id,r.score,e.display_name,
                               p.entry_id IS NOT NULL AS has_photo
                               FROM profile_ratings r JOIN entries e ON e.id=r.entry_id
