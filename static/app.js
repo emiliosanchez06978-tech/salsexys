@@ -162,13 +162,13 @@ function topPage(category, title) {
       <label for="top-photo-${t.id}">${t.has_photo ? "Cambiar foto" : "Agregar foto"}</label>
       <input id="top-photo-${t.id}" type="file" accept="image/jpeg,image/webp,image/png" required>
       <button class="subtle">Subir foto</button></form>` : ""}</li>`).join("");
-  return `<h1>${title}</h1><p>Todos votan del 1 al 10 y el lugar se decide por el promedio de todos los votos.</p>
+  return `<h1>${title}</h1>
   ${pending ? `<p class="top-pending">Te faltan ${pending} por votar.</p>` : ""}
   <details><summary>Agregar a alguien a ${title}</summary>
   <form id="top-add" data-category="${category}">${inputName("name","Nombre de la persona")}
   <label for="top-add-photo">Foto (opcional)</label><input id="top-add-photo" type="file" accept="image/jpeg,image/webp,image/png">
   <label for="top-add-score">Tu número</label><select id="top-add-score" required><option value="">Elige</option>${numberOptions(null)}</select>
-  <small>Si ya está en el top, solo se guarda tu voto.</small><button>Agregar y votar</button></form></details>
+  <button>Agregar y votar</button></form></details>
   ${items ? `<ol class="top-list">${items}</ol>` : "<p>Todavía no hay nadie en este top.</p>"}`;
 }
 function voting() {
