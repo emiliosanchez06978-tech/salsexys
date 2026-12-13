@@ -1,6 +1,7 @@
 "use strict";
 const view = document.querySelector("#view");
 const tabs = document.querySelector("#tabs");
+const account = document.querySelector("#account");
 const message = document.querySelector("#message");
 const pages = { mine: "Mi lista", hall: "Hall of Fame", people: "Perfiles", memories: "Hazañas memorables", buldak: "Buldak" };
 let state, page = "mine", person = null, first = "", candidates = [];
@@ -40,11 +41,22 @@ function passwordChangeForm(force) {
   <small>Usa entre 8 y 128 caracteres.</small>
   <button>Guardar contraseña</button></form>`;
 }
+function profileMenu(me) {
+  return `<details class="profile-menu"><summary><span>${full(me)}</span><span class="profile-menu-label">Editar perfil</span></summary>
+  <div class="profile-menu-content"><form id="profile-edit">
+  <label for="profile-first">Nombre</label><input id="profile-first" name="first" maxlength="80" required value="${esc(me.first_name)}">
+  <label for="profile-surname">Apellido</label><input id="profile-surname" name="surname" maxlength="80" value="${esc(me.surname)}">
+  <small>Tu nombre será visible para el grupo.</small>
+  <button>Guardar perfil</button><span id="profile-status" class="inline-status" role="status" aria-live="polite"></span></form>
+  <details class="profile-password"><summary>Cambiar contraseña</summary>${passwordChangeForm(false)}</details>
+  <button type="button" class="subtle" data-logout>Salir</button></div></details>`;
+}
 function table(id, editable) {
   const canChange = id === state.uid;
   const tier = (score, label) => {
     const list = state.ratings.filter(r => r.profile_id === id && r.score === score);
-    return `<div class="tier"><h3><b>${score}</b> ${esc(label)}</h3>${list.length ? "<ul>"+list.map(r =>
+    const hue = Math.round(35 - score * 1.75);
+    return `<div class="tier" style="--salsa-color:hsl(${hue} 72% 38%)"><h3><b>${score}</b> ${esc(label)}</h3>${list.length ? "<ul>"+list.map(r =>
       `${r.has_photo ? `<li><img loading="lazy" alt="Foto de ${esc(r.display_name)}" src="/photo/${id}/${r.entry_id}">` : "<li>"}
       <span>${esc(r.display_name)}</span> ${socialLink(r)} ${canChange ? `<button type="button" class="subtle" data-edit-rating="${esc(r.display_name)}" data-score="${score}">Cambiar salsa</button>` : ""} ${editable ? `<button type="button" class="subtle" data-remove="${r.entry_id}" data-profile="${id}" aria-label="Quitar a ${esc(r.display_name)}">Quitar</button>` : ""}</li>`).join("")+"</ul>" : "<small>Sin nombres</small>"}</div>`;
   };
@@ -54,18 +66,13 @@ function table(id, editable) {
     state.scores.map(([score,label]) => tier(score,label)).join("");
 }
 function personal() {
-  const me = state.profiles.find(p=>p.id===state.uid);
-  return `<h1>Mi lista</h1><details open><summary>Editar mi nombre</summary><form id="profile-edit">
-  <label for="profile-first">Nombre</label><input id="profile-first" name="first" maxlength="80" required value="${esc(me.first_name)}">
-  <label for="profile-surname">Apellido</label><input id="profile-surname" name="surname" maxlength="80" value="${esc(me.surname)}">
-  <small>Tu nombre será visible para el grupo.</small>
-  <button>Guardar perfil</button></form></details><details><summary>Cambiar contraseña</summary>${passwordChangeForm(false)}</details><details open><summary>Clasificar a una persona</summary><form id="rate">
+  return `<h1>Mi lista</h1><h2>Clasificar a una persona</h2><form id="rate">
   ${inputName("name","Nombre de la persona")}${socialField()}<small>El enlace se comparte en las clasificaciones de esta persona.</small>
   <label for="score">Salsa y puntuación</label>
   <select id="score" required><option value="">Elige una salsa</option>${state.scores.map(([v,l]) => `<option value="${v}">${v} · ${esc(l)}</option>`).join("")}</select>
   <label for="photo">Foto opcional</label><input id="photo" type="file" accept="image/jpeg,image/webp,image/png">
   <small>La clasificación se acumula en tu lista. Si repites un nombre, se actualiza.</small>
-  <button>Guardar clasificación</button></form></details>${table(state.uid,true)}`;
+  <button>Guardar clasificación</button><span id="rate-status" class="save-status" role="status" aria-live="polite"></span></form>${table(state.uid,true)}`;
 }
 function memories() {
   const photos = state.memories.map(memory => `<figure class="memory-card">
@@ -102,14 +109,16 @@ function voting() {
   ${state.ballots.filter(b=>b.status!=="Abierta").map(b=>`<p>${esc(b.display_name)} · ${b.status} · Sí: ${b.yes||0} / No: ${b.no||0} ${state.is_admin ? `<button type="button" class="subtle" data-admin-delete-ballot="${b.id}">Borrar</button>` : ""}</p>`).join("") || "Todavía no hay votaciones cerradas."}`;
 }
 function render() {
-  if (state.login) { login(); return; }
+  if (state.login) { account.innerHTML = ""; login(); return; }
   const me = state.profiles.find(p=>p.id===state.uid);
   if (state.must_change_password) {
     tabs.innerHTML = "";
-    view.innerHTML = `<section><small>Perfil · ${full(me)}</small><h1>Cambia tu contraseña</h1><p>Debes elegir una contraseña personal antes de continuar.</p>${passwordChangeForm(true)}<button type="button" class="subtle" data-logout>Salir</button></section>`;
+    account.innerHTML = `<details class="profile-menu"><summary><span>${full(me)}</span><span class="profile-menu-label">Cuenta</span></summary><div class="profile-menu-content"><button type="button" class="subtle" data-logout>Salir</button></div></details>`;
+    view.innerHTML = `<section><small>Perfil · ${full(me)}</small><h1>Cambia tu contraseña</h1><p>Debes elegir una contraseña personal antes de continuar.</p>${passwordChangeForm(true)}</section>`;
     return;
   }
-  tabs.innerHTML = Object.entries(pages).map(([k,l])=>`<button class="tab" data-page="${k}" aria-pressed="${k===page}">${l}</button>`).join("") + '<button class="subtle" data-logout>Salir</button>';
+  account.innerHTML = profileMenu(me);
+  tabs.innerHTML = Object.entries(pages).map(([k,l])=>`<button class="tab" data-page="${k}" aria-pressed="${k===page}">${l}</button>`).join("");
   let content;
   if (page==="mine") content=personal();
   if (page==="hall") content=hallOfFame();
@@ -128,7 +137,8 @@ async function run(fn) {
   if (document.body.getAttribute("aria-busy")==="true") return;
   document.body.setAttribute("aria-busy","true");
   message.textContent="";
-  try { await fn(); } catch(e) {message.textContent=e.message;}
+  message.classList.remove("error");
+  try { await fn(); } catch(e) {message.textContent=e.message;message.classList.add("error");}
   finally {document.body.removeAttribute("aria-busy");}
 }
 function fileData(file) {
@@ -140,7 +150,7 @@ function fileData(file) {
     r.readAsDataURL(file);
   });
 }
-view.addEventListener("submit", e=>{
+document.addEventListener("submit", e=>{
   e.preventDefault();
   const f=e.target;
   run(async()=>{
@@ -159,12 +169,16 @@ view.addEventListener("submit", e=>{
     }
     else if(f.id==="profile-edit") {
       await api({op:"profile",first:f.elements.first.value,surname:f.elements.surname.value});
-      message.textContent="Perfil actualizado.";
+      await refresh();
+      account.querySelector("#profile-status").textContent="Perfil actualizado.";
+      return;
     }
     else if(f.id==="rate") {
       const file=f.querySelector("#photo").files[0];
       await api({op:"rate",name:f.querySelector("#name").value,score:Number(f.querySelector("#score").value),social_url:f.querySelector("#social-url").value,photo:file ? await fileData(file) : null});
-      message.textContent="Clasificación guardada.";
+      await refresh();
+      view.querySelector("#rate-status").textContent="Clasificación guardada.";
+      return;
     } else if(f.id==="memory") {
       const file=f.querySelector("#memory-photo").files[0];
       await api({op:"memory_add",photo:await fileData(file),caption:f.querySelector("#memory-caption").value});
