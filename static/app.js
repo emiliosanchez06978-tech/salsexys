@@ -16,9 +16,12 @@ async function api(data) {
 function inputName(id, label) {
   return `<label for="${id}">${label}</label><input id="${id}" name="${id}" maxlength="80" required>`;
 }
-function socialField(value="") {
-  return `<label for="social-url">Enlace de Instagram o TikTok (opcional)</label>
-  <input id="social-url" type="url" maxlength="500" placeholder="https://www.instagram.com/usuario" value="${esc(value)}">`;
+function socialField() {
+  return `<label for="social-url">Enlace de Instagram o TikTok de esta persona (opcional)</label>
+  <input id="social-url" type="url" maxlength="500" placeholder="https://www.instagram.com/usuario">`;
+}
+function socialLink(item) {
+  return item.social_url ? `<a href="${esc(item.social_url)}" target="_blank" rel="noopener noreferrer">Ver perfil</a>` : "";
 }
 function login() {
   tabs.innerHTML = "";
@@ -33,21 +36,22 @@ function table(id, editable) {
     const list = state.ratings.filter(r => r.profile_id === id && r.score === score);
     return `<div class="tier"><h3><b>${score}</b> ${esc(label)}</h3>${list.length ? "<ul>"+list.map(r =>
       `${r.has_photo ? `<li><img loading="lazy" alt="Foto de ${esc(r.display_name)}" src="/photo/${id}/${r.entry_id}">` : "<li>"}
-      <span>${esc(r.display_name)}</span> ${editable ? `<button class="subtle" data-remove="${r.entry_id}" aria-label="Quitar a ${esc(r.display_name)}">Quitar</button>` : ""}</li>`).join("")+"</ul>" : "<small>Sin nombres</small>"}</div>`;
+      <span>${esc(r.display_name)}</span> ${socialLink(r)} ${editable ? `<button class="subtle" data-remove="${r.entry_id}" aria-label="Quitar a ${esc(r.display_name)}">Quitar</button>` : ""}</li>`).join("")+"</ul>" : "<small>Sin nombres</small>"}</div>`;
   };
   const unclassified = state.ratings.filter(r => r.profile_id === id && r.score == null);
   return (unclassified.length ? `<div class="tier"><h3>Sin clasificar</h3><ul>${unclassified.map(r =>
-    `<li><span>${esc(r.display_name)}</span> ${editable ? `<button class="subtle" data-remove="${r.entry_id}" aria-label="Quitar a ${esc(r.display_name)}">Quitar</button>` : ""}</li>`).join("")}</ul></div>` : "") +
+    `<li><span>${esc(r.display_name)}</span> ${socialLink(r)} ${editable ? `<button class="subtle" data-remove="${r.entry_id}" aria-label="Quitar a ${esc(r.display_name)}">Quitar</button>` : ""}</li>`).join("")}</ul></div>` : "") +
     state.scores.map(([score,label]) => tier(score,label)).join("");
 }
 function personal() {
   const me = state.profiles.find(p=>p.id===state.uid);
-  return `<h1>Mi lista</h1><details open><summary>Editar nombre y enlace de Instagram/TikTok</summary><form id="profile-edit">
+  return `<h1>Mi lista</h1><details open><summary>Editar mi nombre</summary><form id="profile-edit">
   <label for="profile-first">Nombre</label><input id="profile-first" name="first" maxlength="80" required value="${esc(me.first_name)}">
   <label for="profile-surname">Apellido</label><input id="profile-surname" name="surname" maxlength="80" value="${esc(me.surname)}">
-  ${socialField(me.social_url)}<small>El nombre y el enlace serán visibles para el grupo.</small>
+  <small>Tu nombre será visible para el grupo.</small>
   <button>Guardar perfil</button></form></details><details open><summary>Clasificar a una persona</summary><form id="rate">
-  ${inputName("name","Nombre de la persona")}<label for="score">Salsa y puntuación</label>
+  ${inputName("name","Nombre de la persona")}${socialField()}<small>El enlace se comparte en las clasificaciones de esta persona.</small>
+  <label for="score">Salsa y puntuación</label>
   <select id="score" required><option value="">Elige una salsa</option>${state.scores.map(([v,l]) => `<option value="${v}">${v} · ${esc(l)}</option>`).join("")}</select>
   <label for="photo">Foto opcional</label><input id="photo" type="file" accept="image/jpeg,image/webp,image/png">
   <small>La clasificación se acumula en tu lista. Si repites un nombre, se actualiza.</small>
@@ -71,12 +75,10 @@ function render() {
   let content;
   if (page==="mine") content=personal();
   if (page==="group") content=`<h1>Promedio del grupo</h1><p>Promedio de las clasificaciones acumuladas, sin reiniciarse por mes.</p>`+
-    (state.ranking.length ? '<ol>'+state.ranking.map(r=>`<li><strong>${esc(r.display_name)}</strong> · ${r.mean.toLocaleString("es-MX",{maximumFractionDigits:2})} puntos · ${r.votes} calif.</li>`).join("")+'</ol>' : "Todavía no hay clasificaciones.");
+    (state.ranking.length ? '<ol>'+state.ranking.map(r=>`<li><strong>${esc(r.display_name)}</strong> ${socialLink(r)} · ${r.mean.toLocaleString("es-MX",{maximumFractionDigits:2})} puntos · ${r.votes} calif.</li>`).join("")+'</ol>' : "Todavía no hay clasificaciones.");
   if (page==="people") {
     const member=state.profiles.find(p=>p.id===person) || me;
-    content=`<h1>Perfiles</h1><label for="profile">Ver la lista de</label><select id="profile">${state.profiles.map(p=>`<option value="${p.id}" ${p.id===member.id?"selected":""}>${full(p)}</option>`).join("")}</select><h2>${full(member)}</h2>
-    ${member.social_url ? `<p><a href="${esc(member.social_url)}" target="_blank" rel="noopener noreferrer">Ver perfil en Instagram o TikTok</a></p>` : ""}
-    ${table(member.id,false)}`;
+    content=`<h1>Perfiles</h1><label for="profile">Ver la lista de</label><select id="profile">${state.profiles.map(p=>`<option value="${p.id}" ${p.id===member.id?"selected":""}>${full(p)}</option>`).join("")}</select><h2>${full(member)}</h2>${table(member.id,false)}`;
   }
   if (page==="buldak") content=voting();
   view.innerHTML=`<section><small>Perfil · ${full(me)}</small>${content}</section>`;
@@ -106,14 +108,14 @@ view.addEventListener("submit", e=>{
       first=f.elements.first.value;
       const result=await api({op:"lookup",first});
       if(result.matches) {choose(result.matches); return;}
-    } else if(f.id==="register") await api({op:"register",first,surname:f.elements.surname.value,social_url:f.querySelector("#social-url").value});
+    } else if(f.id==="register") await api({op:"register",first,surname:f.elements.surname.value});
     else if(f.id==="profile-edit") {
-      await api({op:"profile",first:f.elements.first.value,surname:f.elements.surname.value,social_url:f.querySelector("#social-url").value});
+      await api({op:"profile",first:f.elements.first.value,surname:f.elements.surname.value});
       message.textContent="Perfil actualizado.";
     }
     else if(f.id==="rate") {
       const file=f.querySelector("#photo").files[0];
-      await api({op:"rate",name:f.querySelector("#name").value,score:Number(f.querySelector("#score").value),photo:file ? await fileData(file) : null});
+      await api({op:"rate",name:f.querySelector("#name").value,score:Number(f.querySelector("#score").value),social_url:f.querySelector("#social-url").value,photo:file ? await fileData(file) : null});
       message.textContent="Clasificación guardada.";
     } else if(f.id==="nominate") await api({op:"nominate",name:f.querySelector("#name").value});
     await refresh();
@@ -124,7 +126,7 @@ document.addEventListener("click", e=>{
   if(!b) return;
   run(async()=>{
     const d=b.dataset;
-    if("new" in d) {view.innerHTML=`<section><h1>Crear perfil de ${esc(first)}</h1><form id="register">${inputName("surname","Tu apellido")}${socialField()}<button>Crear perfil</button></form></section>`;return;}
+    if("new" in d) {view.innerHTML=`<section><h1>Crear perfil de ${esc(first)}</h1><form id="register">${inputName("surname","Tu apellido")}<button>Crear perfil</button></form></section>`;return;}
     if(d.page) page=d.page;
     if(d.login) await api({op:"login",first,id:Number(d.login)});
     if("logout" in d) {await api({op:"logout"}); page="mine";person=null;}

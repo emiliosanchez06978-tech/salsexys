@@ -64,12 +64,12 @@ with closing(connect()) as database:
                                                WHERE old.profile_id=p.profile_id
                                                  AND old.entry_id=p.entry_id)""")
         database.execute("INSERT INTO app_migrations(name) VALUES (?)", (migration,))
-    social_migration = "profile_social_url_v1"
+    social_migration = "classified_entry_social_url_v1"
     if not database.execute("SELECT 1 FROM app_migrations WHERE name=?",
                             (social_migration,)).fetchone():
-        profile_columns = {row[1] for row in database.execute("PRAGMA table_info(profiles)")}
-        if "social_url" not in profile_columns:
-            database.execute("ALTER TABLE profiles ADD COLUMN social_url TEXT NOT NULL DEFAULT ''")
+        entry_columns = {row[1] for row in database.execute("PRAGMA table_info(entries)")}
+        if "social_url" not in entry_columns:
+            database.execute("ALTER TABLE entries ADD COLUMN social_url TEXT NOT NULL DEFAULT ''")
         database.execute("INSERT INTO app_migrations(name) VALUES (?)", (social_migration,))
     database.commit()
 
@@ -164,10 +164,9 @@ def action(db, p, uid, key):
             surname = name(p.get("surname")) if matches else ""
             if any(r["surname"].casefold() == surname.casefold() for r in matches):
                 raise ValueError("Ya existe ese nombre completo. Agrega tu segundo apellido.")
-            link = social_url(p.get("social_url", "")) if op == "register" else ""
-            uid = db.execute("""INSERT INTO profiles(first_name,first_key,surname,surname_key,social_url)
-                                VALUES (?,?,?,?,?)""",
-                             (first, first.casefold(), surname, surname.casefold(), link)).lastrowid
+            uid = db.execute("""INSERT INTO profiles(first_name,first_key,surname,surname_key)
+                                VALUES (?,?,?,?)""",
+                             (first, first.casefold(), surname, surname.casefold())).lastrowid
         token = secrets.token_urlsafe(32)
         db.execute("INSERT INTO sessions VALUES (?,?)", (token, uid))
         return {"ok": True}, token
@@ -182,7 +181,10 @@ def action(db, p, uid, key):
         score = p.get("score")
         if type(score) is not int or score not in SCORES:
             raise ValueError("Elige una salsa.")
+        link = social_url(p.get("social_url", ""))
         eid = entry(db, p.get("name"))
+        if link:
+            db.execute("UPDATE entries SET social_url=? WHERE id=?", (link, eid))
         db.execute("""INSERT INTO profile_ratings VALUES (?,?,?)
                       ON CONFLICT(profile_id,entry_id) DO UPDATE SET score=excluded.score""",
                    (uid, eid, score))
@@ -203,10 +205,9 @@ def action(db, p, uid, key):
                       (first.casefold(), surname.casefold(), uid)).fetchone():
             raise ValueError("Ya existe ese nombre completo. Agrega tu segundo apellido.")
         db.execute("""UPDATE profiles
-                      SET first_name=?,first_key=?,surname=?,surname_key=?,social_url=?
+                      SET first_name=?,first_key=?,surname=?,surname_key=?
                       WHERE id=?""",
-                   (first, first.casefold(), surname, surname.casefold(),
-                    social_url(p.get("social_url", "")), uid))
+                   (first, first.casefold(), surname, surname.casefold(), uid))
     elif op == "nominate":
         if db.execute("SELECT 1 FROM ballots WHERE status='Abierta'").fetchone():
             raise ValueError("Ya hay una nominación abierta. Actualiza la página.")
@@ -231,13 +232,14 @@ def action(db, p, uid, key):
             raise ValueError("Este voto ya se registró o la votación no está disponible para tu perfil.")
         resolve_ballot(db, ballot)
     elif op == "state":
-        profiles = rows(db, "SELECT id,first_name,surname,social_url FROM profiles ORDER BY first_key,surname_key")
+        profiles = rows(db, "SELECT id,first_name,surname FROM profiles ORDER BY first_key,surname_key")
         ratings = rows(db, """SELECT r.profile_id,r.entry_id,r.score,e.display_name,
+                              e.social_url,
                               p.entry_id IS NOT NULL AS has_photo
                               FROM profile_ratings r JOIN entries e ON e.id=r.entry_id
                               LEFT JOIN profile_photos p USING(profile_id,entry_id)
                               ORDER BY r.score DESC,e.name_key""")
-        ranking = rows(db, """SELECT e.display_name,avg(r.score) AS mean,count(r.score) AS votes
+        ranking = rows(db, """SELECT e.display_name,e.social_url,avg(r.score) AS mean,count(r.score) AS votes
                               FROM profile_ratings r JOIN entries e ON e.id=r.entry_id
                               WHERE r.score IS NOT NULL
                               GROUP BY e.id ORDER BY mean DESC,e.name_key""")

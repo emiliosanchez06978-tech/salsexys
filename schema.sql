@@ -10,14 +10,14 @@ CREATE TABLE IF NOT EXISTS profiles (
     first_key TEXT NOT NULL,
     surname TEXT NOT NULL DEFAULT '',
     surname_key TEXT NOT NULL DEFAULT '',
-    social_url TEXT NOT NULL DEFAULT '',
     UNIQUE (first_key, surname_key)
 );
 
 CREATE TABLE IF NOT EXISTS entries (
     id INTEGER PRIMARY KEY,
     display_name TEXT NOT NULL,
-    name_key TEXT UNIQUE NOT NULL
+    name_key TEXT UNIQUE NOT NULL,
+    social_url TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS profile_ratings (
