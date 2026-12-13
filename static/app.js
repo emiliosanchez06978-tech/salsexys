@@ -3,7 +3,7 @@ const view = document.querySelector("#view");
 const tabs = document.querySelector("#tabs");
 const account = document.querySelector("#account");
 const message = document.querySelector("#message");
-const pages = { mine: "Mi lista", hall: "Hall of Fame", people: "Perfiles", memories: "Hazañas memorables", buldak: "Buldak" };
+const pages = { mine: "Mi lista", hall: "Hall of Fame", people: "Perfiles", memories: "Hazañas memorables", perolas: "Top Perolas", potorro: "Top Potorro", buldak: "Buldak" };
 let state, page = "mine", person = null, first = "", candidates = [];
 const esc = value => String(value).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const full = p => esc([p.first_name,p.surname].filter(Boolean).join(" "));
@@ -139,6 +139,32 @@ function hallOfFame() {
     return `<li><strong>${esc(r.display_name)}</strong> · ${r.score} puntos · ${esc(sauce[1])} ${socialLink(r)}</li>`;
   }).join("")}</ol>` : "<p>Aún no tienes personas clasificadas para el Hall of Fame.</p>"}`;
 }
+function numberOptions(selected) {
+  return Array.from({length:10},(_,i)=>i+1).map(n=>`<option value="${n}" ${selected===n?"selected":""}>${n}</option>`).join("");
+}
+function topPage(category, title) {
+  const total = state.profiles.length;
+  const list = state.tops.filter(t => t.category === category);
+  const pending = list.filter(t => t.mine == null).length;
+  const items = list.map((t, i) => `<li class="top-item">
+    <div class="top-head"><span class="top-rank">${t.mean == null ? "–" : i + 1}</span>
+      <strong>${esc(t.display_name)}</strong>
+      <span class="top-mean">${t.mean == null ? "Sin votos" : t.mean.toLocaleString("es-MX",{maximumFractionDigits:2}) + " / 10"}</span>
+      <small>${t.votes} de ${total} votos</small></div>
+    <form class="top-vote" data-top-vote="${t.id}">
+      <label for="top-score-${t.id}">${t.mine == null ? "Te falta votar" : "Tu voto"}</label>
+      <select id="top-score-${t.id}" name="score" required><option value="">Elige</option>${numberOptions(t.mine)}</select>
+      <button>${t.mine == null ? "Votar" : "Cambiar voto"}</button>
+      ${state.is_admin ? `<button type="button" class="subtle" data-admin-delete-top="${t.id}">Quitar del top</button>` : ""}
+    </form></li>`).join("");
+  return `<h1>${title}</h1><p>Todos votan del 1 al 10 y el lugar se decide por el promedio de todos los votos.</p>
+  ${pending ? `<p class="top-pending">Te faltan ${pending} por votar.</p>` : ""}
+  <details><summary>Agregar a alguien a ${title}</summary>
+  <form id="top-add" data-category="${category}">${inputName("name","Nombre de la persona")}
+  <label for="top-add-score">Tu número</label><select id="top-add-score" required><option value="">Elige</option>${numberOptions(null)}</select>
+  <small>Si ya está en el top, solo se guarda tu voto.</small><button>Agregar y votar</button></form></details>
+  ${items ? `<ol class="top-list">${items}</ol>` : "<p>Todavía no hay nadie en este top.</p>"}`;
+}
 function voting() {
   const holder = state.ballots.find(b => b.status === "Aprobada");
   const open = state.ballots.find(b => b.status === "Abierta");
@@ -173,6 +199,8 @@ function render() {
     ${state.is_admin && member.id!==state.uid ? `<button type="button" class="subtle" data-admin-delete-profile="${member.id}">Borrar perfil y sus datos</button>` : ""}`;
   }
   if (page==="buldak") content=voting();
+  if (page==="perolas") content=topPage("perolas","Top Perolas");
+  if (page==="potorro") content=topPage("potorro","Top Potorro");
   view.innerHTML=`<section><small>Perfil · ${full(me)}</small>${content}</section>`;
 }
 async function refresh() { state=await api({op:"state"}); render(); }
@@ -246,12 +274,18 @@ document.addEventListener("submit", e=>{
       const file=f.querySelector("#memory-photo").files[0];
       await api({op:"memory_add",photo:await fileData(file),caption:f.querySelector("#memory-caption").value});
       message.textContent="Hazaña memorable compartida.";
+    } else if(f.id==="top-add") {
+      await api({op:"top_add",category:f.dataset.category,name:f.querySelector("#name").value,score:Number(f.querySelector("#top-add-score").value)});
+      message.textContent="Persona agregada y voto guardado.";
+    } else if(f.matches("form[data-top-vote]")) {
+      await api({op:"top_vote",id:Number(f.dataset.topVote),score:Number(f.querySelector('[name="score"]').value)});
+      message.textContent="Voto guardado.";
     } else if(f.id==="nominate") await api({op:"nominate",name:f.querySelector("#name").value});
     await refresh();
   });
 });
 document.addEventListener("click", e=>{
-  const b=e.target.closest("button[data-page],button[data-login],button[data-new],button[data-logout],button[data-remove],button[data-vote],button[data-refresh],button[data-edit-rating],button[data-memory-delete],button[data-back-login],button[data-admin-delete-profile],button[data-admin-delete-ballot]");
+  const b=e.target.closest("button[data-page],button[data-login],button[data-new],button[data-logout],button[data-remove],button[data-vote],button[data-refresh],button[data-edit-rating],button[data-memory-delete],button[data-back-login],button[data-admin-delete-profile],button[data-admin-delete-ballot],button[data-admin-delete-top]");
   if(!b) return;
   run(async()=>{
     const d=b.dataset;
@@ -281,6 +315,10 @@ document.addEventListener("click", e=>{
       if (!confirm("¿Borrar este perfil y todas sus clasificaciones, fotos y votos?")) return;
       await api({op:"admin_delete_profile",id:Number(d.adminDeleteProfile)});
       person=null;
+    }
+    if("adminDeleteTop" in d) {
+      if (!confirm("¿Quitar a esta persona del top junto con todos sus votos?")) return;
+      await api({op:"admin_delete_top",id:Number(d.adminDeleteTop)});
     }
     if("adminDeleteBallot" in d) {
       if (!confirm("¿Borrar esta votación y sus votos?")) return;

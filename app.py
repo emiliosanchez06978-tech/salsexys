@@ -28,6 +28,7 @@ SCORES = {20: "Atomic Spice", 10: "Mango habanero", 9: "Buffalo",
 TEMP_PASSWORD = "1234"
 ADMIN_PROFILE_NAME = "Upcountrylist"
 PASSWORD_ITERATIONS = 600_000
+TOP_CATEGORIES = ("perolas", "potorro")
 
 
 def connect():
@@ -385,10 +386,42 @@ def action(db, p, uid, key):
         db.execute("DELETE FROM entry_reviews WHERE reviewer_id=?", (profile_id,))
         db.execute("DELETE FROM entry_comments WHERE reviewer_id=?", (profile_id,))
         db.execute("DELETE FROM memorable_photos WHERE profile_id=?", (profile_id,))
+        db.execute("DELETE FROM top_votes WHERE voter_id=?", (profile_id,))
+        db.execute("UPDATE top_entries SET added_by=NULL WHERE added_by=?", (profile_id,))
         db.execute("DELETE FROM profiles WHERE id=?", (profile_id,))
         db.execute("""DELETE FROM ballots
                       WHERE status='Abierta'
                         AND NOT EXISTS (SELECT 1 FROM voters WHERE voters.ballot_id=ballots.id)""")
+    elif op in ("top_add", "top_vote"):
+        score = p.get("score")
+        if type(score) is not int or not 1 <= score <= 10:
+            raise ValueError("Elige un número del 1 al 10.")
+        if op == "top_add":
+            category = p.get("category")
+            if category not in TOP_CATEGORIES:
+                raise ValueError("Elige un apartado válido.")
+            eid = entry(db, p.get("name"))
+            db.execute("""INSERT OR IGNORE INTO top_entries(category,entry_id,added_by)
+                          VALUES (?,?,?)""", (category, eid, uid))
+            top_id = db.execute("SELECT id FROM top_entries WHERE category=? AND entry_id=?",
+                                (category, eid)).fetchone()[0]
+        else:
+            top_id = p.get("id")
+            if type(top_id) is not int or not db.execute("SELECT 1 FROM top_entries WHERE id=?",
+                                                         (top_id,)).fetchone():
+                raise ValueError("No se encontró esa persona en el top.")
+        db.execute("""INSERT INTO top_votes(top_id,voter_id,score) VALUES (?,?,?)
+                      ON CONFLICT(top_id,voter_id) DO UPDATE SET score=excluded.score""",
+                   (top_id, uid, score))
+    elif op == "admin_delete_top":
+        if not is_admin:
+            raise ValueError("Solo el administrador puede quitar personas del top.")
+        top_id = p.get("id")
+        if type(top_id) is not int or top_id <= 0:
+            raise ValueError("Elige una persona válida.")
+        db.execute("DELETE FROM top_votes WHERE top_id=?", (top_id,))
+        if not db.execute("DELETE FROM top_entries WHERE id=?", (top_id,)).rowcount:
+            raise ValueError("No se encontró esa persona en el top.")
     elif op == "admin_delete_ballot":
         if not is_admin:
             raise ValueError("Solo el administrador puede borrar votaciones.")
@@ -445,6 +478,13 @@ def action(db, p, uid, key):
                                        FROM entry_comments c
                                        JOIN profiles p ON p.id=c.reviewer_id
                                        ORDER BY p.first_key,p.surname_key""")
+        tops = rows(db, """SELECT t.id,t.category,e.display_name,
+                           avg(v.score) AS mean,count(v.score) AS votes,
+                           max(CASE WHEN v.voter_id=? THEN v.score END) AS mine
+                           FROM top_entries t JOIN entries e ON e.id=t.entry_id
+                           LEFT JOIN top_votes v ON v.top_id=t.id
+                           GROUP BY t.id
+                           ORDER BY mean IS NULL, mean DESC, votes DESC, e.name_key""", (uid,))
         ballots = rows(db, """SELECT b.id,e.display_name,b.status,count(v.profile_id) AS total,
                               sum(v.choice=1) AS yes,sum(v.choice=0) AS no,
                               max(CASE WHEN v.profile_id=? THEN coalesce(v.choice,-1) END) AS mine
@@ -452,7 +492,7 @@ def action(db, p, uid, key):
                               LEFT JOIN voters v ON v.ballot_id=b.id GROUP BY b.id ORDER BY b.id DESC""", (uid,))
         return dict(uid=uid, profiles=profiles, scores=list(SCORES.items()),
                     ratings=ratings, entry_reviews=entry_reviews, entry_comments=entry_comments,
-                    ballots=ballots, memories=memories, is_admin=is_admin,
+                    ballots=ballots, memories=memories, tops=tops, is_admin=is_admin,
                     must_change_password=must_change_password), None
     else:
         raise ValueError("Acción desconocida.")

@@ -75,3 +75,18 @@ CREATE TABLE IF NOT EXISTS memorable_photos (
     image BLOB NOT NULL,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE TABLE IF NOT EXISTS top_entries (
+    id INTEGER PRIMARY KEY,
+    category TEXT NOT NULL CHECK (category IN ('perolas','potorro')),
+    entry_id INTEGER NOT NULL REFERENCES entries(id),
+    added_by INTEGER REFERENCES profiles(id),
+    UNIQUE (category, entry_id)
+);
+
+CREATE TABLE IF NOT EXISTS top_votes (
+    top_id INTEGER NOT NULL REFERENCES top_entries(id),
+    voter_id INTEGER NOT NULL REFERENCES profiles(id),
+    score INTEGER NOT NULL CHECK (score BETWEEN 1 AND 10),
+    PRIMARY KEY (top_id, voter_id)
+);

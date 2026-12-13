@@ -61,6 +61,14 @@ summary { padding: .65rem 0; cursor: pointer; font-weight: 600; }
 .entry-comment-list { display: grid; gap: .5rem; padding: 0; list-style: none; }
 .entry-comment-list li { display: grid; gap: .3rem; padding: .7rem; border: 1px solid #e6d9c5; border-radius: .5rem; background: #fffdfa; }
 .entry-comment-list p { margin: 0; overflow-wrap: anywhere; }
+.top-list { display: grid; gap: .75rem; padding: 0; list-style: none; }
+.top-item { padding: .8rem; border: 1px solid #e6d9c5; border-radius: .75rem; background: #fffdfa; }
+.top-head { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem .8rem; }
+.top-rank { display: inline-grid; place-items: center; min-width: 2.2rem; height: 2.2rem; border-radius: 50%; background: #B63A2B; color: white; font-weight: 700; }
+.top-mean { font-weight: 700; }
+.top-vote { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; margin: .6rem 0 0; max-width: none; }
+.top-vote select { width: auto; }
+.top-pending { padding: .6rem .8rem; border-radius: .5rem; background: #fff1cc; }
 #message:not(:empty) { padding: .7rem .85rem; border-radius: .5rem; background: #e4f2e7; color: #24633d; }
 #message.error { background: #fbe8e4; color: #8e2c22; }
 @media (max-width: 48rem) {
